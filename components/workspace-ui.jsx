@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { CROCHET, KNIT, TYPES, isPaper } from '../lib/patterns';
+import { COLOR_LIMIT, CROCHET, KNIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
 import { drawChart, symbolInk } from '../lib/chart';
+import { GAUGE_MAX, GAUGE_MIN, colorGauge, finishedSizeCm, validGaugeCount } from '../lib/color-gauge';
 import { planPaperPages, renderPaperPage, resolveBlockChart } from '../lib/print';
 import Icon from './icon';
 import { IconButton } from './controls';
+import { CrochetTools } from './crochet-tools';
 
 export function Header({ paper, mode, status, onManage, onExport, busy, hasDocument }) {
   return (
@@ -83,18 +85,72 @@ export function DocumentHeading({ doc, inputRef, onTitle }) {
   );
 }
 
-function SymbolSample({ symbol }) {
+function SymbolSample({ symbol, custom }) {
   const canvas = useRef(null);
   useEffect(() => {
     const ctx = canvas.current.getContext('2d');
     ctx.clearRect(0, 0, 44, 44);
-    symbolInk(ctx, symbol, 22, 22, 39);
-  }, [symbol]);
+    symbolInk(ctx, symbol, 22, 22, 39, 0, custom);
+  }, [symbol, custom]);
   return <canvas ref={canvas} width={44} height={44} aria-hidden="true" />;
 }
 
-export function ChartTools({ doc, symbol, onSymbol, onEditColor, onSize, onRing, onPaper }) {
+const cmFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
+
+function ColorGaugeSettings({ doc, onGauge }) {
+  const applied = colorGauge(doc);
+  const appliedStitches = applied?.stitches;
+  const appliedRows = applied?.rows;
+  const [stitches, setStitches] = useState(String(appliedStitches ?? ''));
+  const [rows, setRows] = useState(String(appliedRows ?? ''));
+
+  useEffect(() => {
+    setStitches(value => Number(value) === appliedStitches ? value : String(appliedStitches ?? ''));
+    setRows(value => Number(value) === appliedRows ? value : String(appliedRows ?? ''));
+  }, [appliedStitches, appliedRows]);
+
+  function applyIfComplete(stitchValue, rowValue) {
+    const gauge = { stitches: Number(stitchValue), rows: Number(rowValue) };
+    if (validGaugeCount(gauge.stitches) && validGaugeCount(gauge.rows)) onGauge(gauge);
+  }
+
+  const invalid = [stitches, rows].some(value => value !== '' && !validGaugeCount(Number(value)));
+  const size = finishedSizeCm(doc);
+  return (
+    <section className="inspector-section" aria-labelledby="color-gauge-heading">
+      <div className="section-head"><h3 id="color-gauge-heading">게이지</h3></div>
+      <div className="size-fields">
+        <label>10cm당 코 수
+          <input type="number" min={GAUGE_MIN} max={GAUGE_MAX} step="any" placeholder="20" value={stitches}
+            onChange={event => { const value = event.target.value; setStitches(value); applyIfComplete(value, rows); }} />
+        </label>
+        <label>10cm당 단 수
+          <input type="number" min={GAUGE_MIN} max={GAUGE_MAX} step="any" placeholder="28" value={rows}
+            onChange={event => { const value = event.target.value; setRows(value); applyIfComplete(stitches, value); }} />
+        </label>
+      </div>
+      {invalid && <p className="gauge-hint" role="alert">코 수와 단 수는 {GAUGE_MIN}~{GAUGE_MAX} 사이로 입력하세요.</p>}
+      {!invalid && !size && <p className="gauge-hint">두 값을 입력하면 격자 비율과 예상 완성 크기가 표시됩니다.</p>}
+      {!invalid && size && (!stitches || !rows) && <p className="gauge-hint">두 값이 채워지면 새 게이지가 적용됩니다.</p>}
+      {size && <div className="gauge-result">
+        <output aria-label="예상 완성 크기">
+          <span>예상 완성 크기</span>
+          <strong>가로 {cmFormatter.format(size.width)} cm · 세로 {cmFormatter.format(size.height)} cm</strong>
+        </output>
+        <button type="button" className="soft-button gauge-clear" onClick={() => {
+          setStitches('');
+          setRows('');
+          onGauge(null);
+        }}>게이지 지우기</button>
+      </div>}
+    </section>
+  );
+}
+
+export function ChartTools({ doc, symbol, crochetEditing, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper }) {
   const counts = {};
+  const geometry = doc.type === 'crochet' ? crochetGeometry(doc) : null;
+  const maxRadius = geometry ? Math.floor(Math.min(geometry.cx, geometry.cy, geometry.height - geometry.cy)) - 1 : 8;
   if (doc.type === 'color') {
     for (const value of Object.values(doc.cells)) counts[value] = (counts[value] || 0) + 1;
   }
@@ -105,7 +161,7 @@ export function ChartTools({ doc, symbol, onSymbol, onEditColor, onSize, onRing,
         {doc.type === 'color' ? <>
           <div className="section-head">
             <h3>실 색상</h3>
-            <IconButton label="실 색상 추가" icon="plus" disabled={doc.palette.length >= 18} onClick={() => onEditColor(null)} />
+            <IconButton label="실 색상 추가" icon="plus" disabled={doc.palette.length >= COLOR_LIMIT} onClick={() => onEditColor(null)} />
           </div>
           <div className="palette">{doc.palette.map(color => (
             <div key={color.id} className={'palette-row' + (symbol === color.id ? ' selected' : '')}>
@@ -126,6 +182,21 @@ export function ChartTools({ doc, symbol, onSymbol, onEditColor, onSize, onRing,
           ))}</div>
         </>}
       </section>
+      {crochetEditing && <>
+        <section className="inspector-section">
+          <div className="section-head"><h3>내 기호</h3>
+            <IconButton label="사용자 기호 만들기" icon="plus" onClick={crochetEditing.newSymbol} />
+          </div>
+          {crochetEditing.customSymbols.length > 0 && <div className="symbols">
+            {crochetEditing.customSymbols.map(custom => (
+              <button key={custom.id} type="button" className="symbol-button" aria-pressed={symbol === custom.id} onClick={() => onSymbol(custom.id)}>
+                <SymbolSample symbol={custom.id} custom={custom} /><span>{custom.name}</span>
+              </button>
+            ))}
+          </div>}
+        </section>
+        <CrochetTools doc={doc} editing={crochetEditing} />
+      </>}
       <section className="inspector-section">
         {doc.type === 'crochet' ? <>
           <div className="section-head"><h3>원형 단</h3><Icon name="ring" size={17} /></div>
@@ -136,7 +207,7 @@ export function ChartTools({ doc, symbol, onSymbol, onEditColor, onSize, onRing,
           }}>
             <div className="size-fields">
               <label>코 수<input aria-label="원형 단 코 수" required type="number" name="count" min={3} max={72} step={1} defaultValue={12} /></label>
-              <label>반지름<input aria-label="원형 단 반지름" required type="number" name="radius" min={0.5} max={8} step={0.5} defaultValue={Math.min(8, 2 + doc.rings)} /></label>
+              <label>반지름<input aria-label="원형 단 반지름" required type="number" name="radius" min={0.5} max={maxRadius} step={0.5} defaultValue={Math.min(maxRadius, 2 + doc.rings)} /></label>
             </div>
             <button type="submit" className="soft-button full"><Icon name="plus" size={15} />원형 단 추가</button>
           </form>
@@ -155,7 +226,20 @@ export function ChartTools({ doc, symbol, onSymbol, onEditColor, onSize, onRing,
           </form>
         </>}
       </section>
+      {doc.type === 'color' && <ColorGaugeSettings key={doc.id} doc={doc} onGauge={onGauge} />}
       <div className="inspector-end">
+        {crochetEditing && <button className="soft-button full" type="button" onClick={crochetEditing.openTemplates}>
+          <Icon name="ring" size={17} />코바늘 템플릿<span className="button-tail"><Icon name="right" size={15} /></span>
+        </button>}
+        <button className="soft-button full pattern-link" type="button" onClick={onImport}>
+          <Icon name={doc.type === 'color' ? 'image' : 'page'} size={17} />
+          {doc.type === 'color' ? '이미지·글자 변환' : '서술 도안 가져오기'}
+          <span className="button-tail"><Icon name="right" size={15} /></span>
+        </button>
+        <a className="soft-button full pattern-link" href="#written-pattern">
+          <Icon name="page" size={17} />{doc.type === 'color' ? '단별 배색 순서 보기' : '단별 뜨는 법 보기'}
+          <span className="button-tail"><Icon name="down" size={15} /></span>
+        </a>
         <button className="soft-button full" type="button" onClick={onPaper}>
           <Icon name="page" size={17} />페이퍼에 넣기<span className="button-tail"><Icon name="right" size={15} /></span>
         </button>
@@ -234,7 +318,7 @@ export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite,
                 </div>
               </div>
               {block.type === 'text' && <textarea data-block-text={block.id} aria-label={'텍스트 블록 ' + (index + 1)}
-                value={block.text} maxLength={10000} rows={4} placeholder="재료, 게이지, 뜨는 순서 등을 적으세요."
+                value={block.text} maxLength={PAPER_TEXT_LIMIT} rows={4} placeholder="재료, 게이지, 뜨는 순서 등을 적으세요."
                 onChange={event => onWrite(block.id, event.target.value)} />}
               {chart && <p className="block-caption"><Icon name={TYPES[chart.type].icon} size={16} /><span>{chart.title || '제목 없음'}</span></p>}
               {block.type === 'image' && <img className="block-image" src={block.src} alt="첨부 사진" />}

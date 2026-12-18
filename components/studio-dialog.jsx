@@ -1,7 +1,11 @@
 import { TYPES, isPaper } from '../lib/patterns';
+import { CROCHET_TEMPLATES } from '../lib/crochet-edit';
 import { Choice, Dialog } from './controls';
+import PatternImportForm from './pattern-import-form';
+import ColorImportForm from './color-import-form';
+import { CustomSymbolForm, MotifNameForm } from './crochet-tools';
 
-export default function StudioDialog({ state, doc, docs, dialogRef, close, actions }) {
+export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlockCount, close, actions }) {
   let title;
   let content;
   switch (state?.name) {
@@ -9,7 +13,33 @@ export default function StudioDialog({ state, doc, docs, dialogRef, close, actio
       title = '새 작업 만들기';
       content = <div className="dialog-choices">{Object.entries(TYPES).map(([type, info]) => (
         <Choice key={type} icon={info.icon} label={info.document} onClick={() => actions.create(type)} />
+      ))}
+        <Choice icon="ring" label="코바늘 템플릿" onClick={actions.templatesDialog} />
+        <Choice icon="page" label="서술 도안 가져오기" onClick={() => actions.importDialog()} />
+        <Choice icon="image" label="이미지·글자로 배색 도안 만들기" onClick={actions.colorImportDialog} />
+      </div>;
+      break;
+    case 'crochet-templates':
+      title = '코바늘 템플릿';
+      content = <div className="dialog-choices">{Object.entries(CROCHET_TEMPLATES).map(([id, label]) => (
+        <Choice key={id} icon={id === 'flat' ? 'grid' : 'ring'} label={label} onClick={() => actions.useTemplate(id)} />
       ))}</div>;
+      break;
+    case 'crochet-symbol':
+      title = '사용자 기호 만들기';
+      content = <CustomSymbolForm onSave={actions.saveSymbol} onCancel={close} />;
+      break;
+    case 'crochet-motif':
+      title = '모티프로 저장';
+      content = <MotifNameForm onSave={actions.saveMotif} onCancel={close} />;
+      break;
+    case 'pattern-import':
+      title = '서술 도안 가져오기';
+      content = <PatternImportForm initialType={state.type} onImport={actions.importChart} onCancel={close} />;
+      break;
+    case 'color-import':
+      title = '이미지·글자 변환';
+      content = <ColorImportForm onImport={chart => actions.importChart(chart, '변환한 배색 도안을 열었습니다.')} onCancel={close} />;
       break;
     case 'export':
       title = '파일 내보내기';
@@ -36,18 +66,24 @@ export default function StudioDialog({ state, doc, docs, dialogRef, close, actio
       </form>;
       break;
     }
-    case 'attach':
-      title = '도안을 넣을 페이퍼 선택';
+    case 'attach': {
+      const blockCount = state.written ? writtenBlockCount : 1;
+      const contentLabel = state.written ? (doc.type === 'color' ? '배색 순서를' : '뜨는 법을') : '도안을';
+      title = contentLabel + ' 넣을 페이퍼 선택';
       content = <>
-        <p className="dialog-note">{doc.title || '제목 없음'}</p>
+        <p className="dialog-note">{doc.title || '제목 없음'}{state.written && ' · 편집할 수 있는 텍스트로 추가됩니다.'}</p>
+        {blockCount > 40 && <p className="dialog-note">뜨는 법이 길어 페이퍼 한 개에 담을 수 없습니다.</p>}
         <div className="dialog-choices">
-          {docs.filter(item => isPaper(item) && item.blocks.length < 40).map(paper => (
-            <Choice key={paper.id} icon="page" label={paper.title || '제목 없음'} onClick={() => actions.attach(doc.id, paper.id)} />
+          {blockCount > 0 && docs.filter(item => isPaper(item) && item.blocks.length + blockCount <= 40).map(paper => (
+            <Choice key={paper.id} icon="page" label={paper.title || '제목 없음'} onClick={() => actions.attach(doc.id, paper.id, state.written)} />
           ))}
-          <Choice icon="plus" label="새 페이퍼 만들기" onClick={() => actions.attach(doc.id)} />
+          {blockCount > 0 && blockCount <= 40 && (
+            <Choice icon="plus" label="새 페이퍼 만들기" onClick={() => actions.attach(doc.id, undefined, state.written)} />
+          )}
         </div>
       </>;
       break;
+    }
     case 'insert': {
       title = '페이퍼에 넣을 도안 선택';
       const charts = docs.filter(item => !isPaper(item));

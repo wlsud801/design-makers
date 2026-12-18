@@ -1,27 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawChart } from '../lib/chart';
+import { cellAspectRatio } from '../lib/color-gauge';
+import { crochetGeometry } from '../lib/patterns';
+import { isProtectedBand, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
 import { IconButton } from './controls';
 
 const MAX_ZOOM = 3;
 const zoomLevels = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, MAX_ZOOM];
 const vectors = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
-function putMark(doc, point, tool, symbol) {
-  const { x, y } = point;
+function nearestCrochetMark(doc, point, radius, skip = new Set()) {
+  const { rawX = point.x, rawY = point.y } = point;
+  let index = -1;
+  let distance = radius;
+  for (const [offset, mark] of doc.marks.entries()) {
+    if (skip.has(offset)) continue;
+    const gap = Math.hypot(mark.x - rawX, mark.y - rawY);
+    if (gap < distance) { index = offset; distance = gap; }
+  }
+  return index;
+}
+
+function putMark(doc, point, tool, symbol, custom) {
+  const { x, y, rawX = x, rawY = y } = point;
   if (doc.type === 'crochet') {
-    let nearest = -1;
-    let distance = 0.48;
-    for (const [index, mark] of doc.marks.entries()) {
-      const gap = Math.hypot(mark.x - x, mark.y - y);
-      if (gap < distance) { nearest = index; distance = gap; }
-    }
+    const nearest = nearestCrochetMark(doc, { x, y, rawX, rawY }, tool === 'erase' ? 0.48 : 0.28);
+    if (protectedMarks(doc).has(nearest)) return false;
     if (tool === 'erase') {
       if (nearest < 0) return false;
       doc.marks.splice(nearest, 1);
-    } else if (nearest >= 0 && distance < 0.28) {
-      if (doc.marks[nearest].symbol === symbol) return false;
-      doc.marks[nearest].symbol = symbol;
-    } else doc.marks.push({ x, y, symbol, angle: 0 });
+    } else if (nearest >= 0) {
+      const mark = doc.marks[nearest];
+      if (mark.symbol === symbol) return false;
+      mark.symbol = symbol;
+      if (custom) mark.custom = custom;
+      else delete mark.custom;
+    } else {
+      if (isProtectedBand(doc, y)) return false;
+      doc.marks.push({ x, y, symbol, angle: 0, ...(custom && { custom }) });
+    }
     return true;
   }
 
@@ -40,7 +57,7 @@ function putMark(doc, point, tool, symbol) {
   return changed;
 }
 
-export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }) {
+export default function ChartBoard({ doc, tool, symbol, custom, selection, motif, onPick, onPlaceMotif, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }) {
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
   const canvas = useRef(null);
@@ -50,8 +67,9 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
   const cursor = useRef(null);
   const stroke = useRef(null);
   const geometry = useRef(null);
-  const model = useRef({ doc, tool, symbol });
+  const model = useRef({ doc, tool, symbol, custom, selection, motif });
   const free = doc.type === 'crochet';
+  const cellAspect = cellAspectRatio(doc);
 
   function redraw() {
     if (!canvas.current || !geometry.current) return;
@@ -60,19 +78,24 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
     const ctx = canvas.current.getContext('2d');
     ctx.setTransform(canvas.current.width / width, 0, 0, canvas.current.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const hover = cursor.current && (!free || model.current.tool !== 'erase')
-      ? { ...cursor.current, symbol: model.current.symbol }
+    const active = model.current;
+    const hover = cursor.current && (!free || active.tool === 'brush' || active.tool === 'motif')
+      ? { ...cursor.current, symbol: active.symbol, custom: active.custom, motif: active.tool === 'motif' ? active.motif : null }
       : null;
-    geometry.current.frame = drawChart(ctx, drawing, { x: 0, y: 0, width, height }, { hover });
+    geometry.current.frame = drawChart(ctx, drawing, { x: 0, y: 0, width, height }, { hover, selection: active.selection });
     dimension.current.textContent = free ? drawing.marks.length + '개 기호' : drawing.width + '코 × ' + drawing.height + '단';
     status.current.textContent = cursor.current && !free
       ? (drawing.width - cursor.current.x) + '코 · ' + (drawing.height - cursor.current.y) + '단'
-      : free ? '캔버스를 눌러 기호를 놓으세요.' : '클릭하거나 드래그해 칸을 편집하세요.';
+      : free ? ({
+        select: '기호를 하나씩 눌러 선택하거나 해제하세요.',
+        motif: '캔버스를 눌러 모티프를 놓으세요.',
+        erase: '캔버스에서 지울 기호를 누르세요.',
+      })[active.tool] || '캔버스를 눌러 기호를 놓으세요.' : '클릭하거나 드래그해 칸을 편집하세요.';
   }
 
   useEffect(() => {
     if (model.current.doc.width !== doc.width || model.current.doc.height !== doc.height) cursor.current = null;
-    model.current = { doc, tool, symbol };
+    model.current = { doc, tool, symbol, custom, selection, motif };
     redraw();
   });
 
@@ -83,7 +106,9 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
       if (!board || !area) return;
       const w = Math.min(610, Math.max(216, area.clientWidth - 34));
       const h = Math.min(600, Math.max(220, area.clientHeight - 30));
-      const aspect = free ? 1 : Math.max(0.28, Math.min(3, (doc.width + 1) / (doc.height + 1)));
+      const dimensions = free ? crochetGeometry(doc) : doc;
+      const margin = free ? 0 : 1;
+      const aspect = Math.max(0.28, Math.min(3, (dimensions.width * cellAspect + margin) / (dimensions.height + margin)));
       const width = Math.max(130, Math.min(w, h * aspect)) * zoom;
       const height = Math.max(130, Math.min(h, w / aspect)) * zoom;
       if (geometry.current?.width === width && geometry.current?.height === height) return;
@@ -99,19 +124,19 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
     const observer = new ResizeObserver(fit);
     observer.observe(viewport.current);
     return () => observer.disconnect();
-  }, [doc.width, doc.height, free, zoom]);
+  }, [doc.width, doc.height, free, cellAspect, zoom]);
 
   function pointAt(event) {
     const { frame, width, height } = geometry.current || {};
     if (!frame) return null;
     const bounds = canvas.current.getBoundingClientRect();
-    const x = ((event.clientX - bounds.left) * width / bounds.width - frame.x) / frame.step;
-    const y = ((event.clientY - bounds.top) * height / bounds.height - frame.y) / frame.step;
+    const x = ((event.clientX - bounds.left) * width / bounds.width - frame.x) / frame.stepX;
+    const y = ((event.clientY - bounds.top) * height / bounds.height - frame.y) / frame.stepY;
     if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) return null;
     if (!free) return { x: Math.floor(x), y: Math.floor(y) };
     return snap
-      ? { x: Math.floor(x * 2) / 2 + 0.25, y: Math.floor(y * 2) / 2 + 0.25 }
-      : { x: Math.max(0.48, Math.min(17.52, x)), y: Math.max(0.48, Math.min(17.52, y)) };
+      ? { x: Math.floor(x * 2) / 2 + 0.25, y: Math.floor(y * 2) / 2 + 0.25, rawX: x, rawY: y }
+      : { x: Math.max(0.48, Math.min(frame.width - 0.48, x)), y: Math.max(0.48, Math.min(frame.height - 0.48, y)) };
   }
 
   function drawStroke(next) {
@@ -125,9 +150,28 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
         x: Math.round(previous.x + (next.x - previous.x) * i / steps),
         y: Math.round(previous.y + (next.y - previous.y) * i / steps),
       };
-      if (putMark(brush.draft, point, brush.tool, brush.symbol)) brush.edited = true;
+      if (putMark(brush.draft, point, brush.tool, brush.symbol, brush.custom)) brush.edited = true;
     }
     brush.point = next;
+  }
+
+  function pickOrPlace(point) {
+    if (tool === 'select') {
+      const index = nearestCrochetMark(doc, point, 0.48, protectedMarks(doc));
+      if (index >= 0) onPick(index);
+      return true;
+    }
+    if (tool === 'motif') {
+      onPlaceMotif(point);
+      return true;
+    }
+    return false;
+  }
+
+  function editDraft() {
+    const draft = structuredClone(doc);
+    if (free && draft.marks.some(mark => mark.round === undefined && mark.angle)) preserveLegacyRounds(draft);
+    return draft;
   }
 
   function finish(event) {
@@ -157,8 +201,10 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
       };
     } else {
       cursor.current = point;
-      const draft = structuredClone(doc);
-      if (putMark(draft, point, ['Backspace', 'Delete'].includes(event.key) ? 'erase' : tool, symbol)) {
+      const erase = ['Backspace', 'Delete'].includes(event.key);
+      if (!erase && free && pickOrPlace(point)) return;
+      const draft = editDraft();
+      if (putMark(draft, point, erase ? 'erase' : tool, symbol, custom)) {
         model.current.doc = draft;
         onCommit(draft);
       }
@@ -174,6 +220,7 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
         <div className="toolbar-group">
           <IconButton label={doc.type === 'color' ? '색칠' : '기호 배치'} icon="brush" aria-pressed={tool === 'brush'} onClick={() => setTool('brush')} />
           <IconButton label="지우개" icon="eraser" aria-pressed={tool === 'erase'} onClick={() => setTool('erase')} />
+          {free && <IconButton label="코 선택" icon="select" aria-pressed={tool === 'select'} onClick={() => setTool('select')} />}
           {doc.type === 'color' && <IconButton label="좌우 대칭" icon="mirror" aria-pressed={doc.mirror} onClick={toggleMirror} />}
           {free && <IconButton label="격자에 맞추기" icon="crosshair" aria-pressed={snap} onClick={() => setSnap(!snap)} />}
           <span className="toolbar-divider" />
@@ -196,8 +243,9 @@ export default function ChartBoard({ doc, tool, symbol, setTool, onCommit, undo,
               if (!point) return;
               event.preventDefault();
               canvas.current.focus({ preventScroll: true });
+              if (free && pickOrPlace(point)) return;
               canvas.current.setPointerCapture(event.pointerId);
-              stroke.current = { draft: structuredClone(doc), point: null, edited: false, pointer: event.pointerId, tool, symbol };
+              stroke.current = { draft: editDraft(), point: null, edited: false, pointer: event.pointerId, tool, symbol, custom };
               cursor.current = point;
               drawStroke(point);
               redraw();

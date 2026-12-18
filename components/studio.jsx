@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { addRing, CROCHET, isPaper, KNIT, makeDoc, makeId, makeSample, resizeGrid } from '../lib/patterns';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { addRing, COLOR_LIMIT, CROCHET, isPaper, KNIT, makeDoc, makeId, makeSample, resizeGrid } from '../lib/patterns';
 import { readWorkspace, writeWorkspace } from '../lib/storage';
 import { makeCanvas } from '../lib/chart';
+import { canJoinCrochetMarks, clearCrochetJoins, makeCrochetMotif, makeCrochetTemplate, placeCrochetMotif, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
 import { canvasBlob, downloadFile, makePdf, planPaperPages, renderChartPage, renderPaperPage } from '../lib/print';
+import { writtenPattern, writtenPatternTextBlocks } from '../lib/written-pattern';
 import { ChartTools, DocumentHeading, Header, PaperPreview, PaperTools, Sidebar } from './workspace-ui';
 import ChartBoard from './chart-board';
 import StudioDialog from './studio-dialog';
+import WrittenPattern from './written-pattern';
 import Icon from './icon';
 
 export default function Studio() {
@@ -18,6 +21,8 @@ export default function Studio() {
   const [notice, setNotice] = useState('');
   const [tool, setTool] = useState('brush');
   const [brush, setBrush] = useState(null);
+  const [selection, setSelection] = useState([]);
+  const [motifId, setMotifId] = useState(null);
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const model = useRef(null);
@@ -28,8 +33,16 @@ export default function Studio() {
   const previousByMode = useRef({});
   const histories = useRef(new Map());
   const doc = workspace?.docs.find(item => item.id === workspace.selected);
-  const brushes = doc?.type === 'color' ? doc.palette.map(item => item.id) : Object.keys(doc?.type === 'crochet' ? CROCHET : KNIT);
+  const pattern = useMemo(() => writtenPattern(doc), [doc]);
+  const writtenBlockCount = dialog?.written ? writtenPatternTextBlocks(doc, pattern).length : 0;
+  const library = workspace?.crochetLibrary;
+  const customSymbols = library?.symbols || [];
+  const motifs = library?.motifs || [];
+  const brushes = doc?.type === 'color' ? doc.palette.map(item => item.id)
+    : doc?.type === 'crochet' ? [...Object.keys(CROCHET), ...customSymbols.map(item => item.id)] : Object.keys(KNIT);
   const symbol = brushes.includes(brush) ? brush : brushes[0];
+  const custom = doc?.type === 'crochet' ? customSymbols.find(item => item.id === symbol) : undefined;
+  const motif = tool === 'motif' ? motifs.find(item => item.id === motifId) : undefined;
 
   function toast(text) {
     setNotice(text);
@@ -37,7 +50,8 @@ export default function Studio() {
     timer.current = setTimeout(() => setNotice(''), 2700);
   }
 
-  function publish(next) {
+  function publish(patch) {
+    const next = { ...model.current, ...patch };
     model.current = next;
     setWorkspace(next);
     const id = ++sequence.current;
@@ -96,9 +110,18 @@ export default function Studio() {
     const history = historyFor(active.id);
     const previous = history[direction].pop();
     if (!previous) return;
+    setSelection([]);
     history[direction === 'undo' ? 'redo' : 'undo'].push(active);
     change(active.id, draft => {
+      if (draft.type === 'crochet') {
+        for (const key of Object.keys(draft)) if (!Object.hasOwn(previous, key)) delete draft[key];
+      }
       Object.assign(draft, structuredClone(previous), { title: active.title });
+      if (draft.type === 'knit') draft.knitReading = previous.knitReading || 'flat';
+      if (draft.type === 'color') {
+        draft.colorReading = previous.colorReading || 'round';
+        if (!previous.gauge) draft.gauge = null;
+      }
       if (isPaper(draft)) {
         for (const block of draft.blocks) {
           const live = active.blocks.find(item => item.id === block.id);
@@ -114,6 +137,8 @@ export default function Studio() {
       if (active) previousByMode.current[isPaper(active) ? 'paper' : 'chart'] = active.id;
       setBrush(null);
       setTool('brush');
+      setSelection([]);
+      setMotifId(null);
       setPage(0);
     }
     setDialog(null);
@@ -126,6 +151,64 @@ export default function Studio() {
     requestAnimationFrame(() => { titleRef.current?.focus(); titleRef.current?.select(); });
   }
 
+  function saveLibrary(key, item) {
+    const current = model.current.crochetLibrary;
+    publish({ crochetLibrary: { ...current, [key]: [...(current?.[key] || []), item] } });
+  }
+
+  function pickMotif(id) {
+    setMotifId(id);
+    setTool('motif');
+    setSelection([]);
+    requestAnimationFrame(() => document.getElementById('board')?.focus());
+  }
+
+  function placeMotif(point) {
+    if (!motif) return;
+    const next = placeCrochetMotif(getActive(), motif, point);
+    if (typeof next === 'string') { toast(next); return; }
+    commitChart(next);
+  }
+
+  function editableJoinIds(active, indices) {
+    const ids = new Set(indices.map(index => active.marks[index]?.joinId).filter(Boolean));
+    const protectedIndices = protectedMarks(active);
+    for (const index of protectedIndices) ids.delete(active.marks[index].joinId);
+    return ids;
+  }
+
+  function joinStitches(type) {
+    const active = getActive();
+    if (!active || active.type !== 'crochet') return;
+    if (type && !canJoinCrochetMarks(active, selection)) return;
+    const oldJoins = editableJoinIds(active, selection);
+    if (!type && !oldJoins.size) return;
+    if (type && selection.some(index => active.marks[index].joinId && !oldJoins.has(active.marks[index].joinId))) {
+      toast('연결을 바꾸려면 연결된 단의 잠금을 해제하거나 다시 표시하세요.');
+      return;
+    }
+    change(active.id, draft => {
+      preserveLegacyRounds(draft);
+      clearCrochetJoins(draft.marks, oldJoins);
+      if (type) {
+        const joinId = makeId();
+        for (const index of selection) Object.assign(draft.marks[index], { joinId, joinType: type });
+      }
+    });
+    toast(type ? (type === 'inc' ? '늘림' : '줄임') + '으로 연결했습니다.' : '연결을 해제했습니다.');
+  }
+
+  function commitChart(next) {
+    setSelection([]);
+    change(next.id, draft => {
+      if (next.type === 'crochet') {
+        draft.marks = next.marks;
+        draft.rings = next.rings;
+        if (next.crochetLayers) draft.crochetLayers = next.crochetLayers;
+      } else draft.cells = next.cells;
+    });
+  }
+
   function mode(paper) {
     const active = getActive();
     if (active && isPaper(active) === paper) return;
@@ -136,28 +219,32 @@ export default function Studio() {
     else setDialog({ name: 'new' });
   }
 
-  function attach(sourceId, paperId) {
+  function attach(sourceId, paperId, written = false) {
     const chart = getDoc(sourceId);
     if (!chart || isPaper(chart)) return;
-    const block = { id: makeId(), type: 'chart', source: chart.id, snapshot: structuredClone(chart) };
+    const blocks = written
+      ? writtenPatternTextBlocks(chart, writtenPattern(chart)).map(text => ({ id: makeId(), type: 'text', text }))
+      : [{ id: makeId(), type: 'chart', source: chart.id, snapshot: structuredClone(chart) }];
+    if (!blocks.length || blocks.length > 40) return;
     if (paperId) {
       const paper = getDoc(paperId);
-      if (!isPaper(paper) || paper.blocks.length >= 40) return;
-      change(paper.id, draft => draft.blocks.push(block));
+      if (!isPaper(paper) || paper.blocks.length + blocks.length > 40) return;
+      change(paper.id, draft => draft.blocks.push(...blocks));
       select(paper.id);
     } else {
       const paper = makeDoc('paper', ((chart.title || '도안') + ' · 페이퍼').slice(0, 100));
-      paper.blocks.push(block);
+      paper.blocks.push(...blocks);
       select(paper.id, [...model.current.docs, paper]);
     }
-    toast('페이퍼에 도안을 넣었습니다.');
+    const content = written ? (chart.type === 'color' ? '배색 순서를' : '뜨는 법을') : '도안을';
+    toast('페이퍼에 ' + content + ' 넣었습니다.');
   }
 
   function saveColor(id, name, hex) {
     const active = getActive();
     if (!active || active.type !== 'color') return;
     if (!name) { toast('실 이름을 입력하세요.'); return; }
-    if (!id && active.palette.length >= 18) return;
+    if (!id && active.palette.length >= COLOR_LIMIT) return;
     const key = id || makeId();
     change(active.id, draft => {
       const color = draft.palette.find(item => item.id === key);
@@ -242,6 +329,37 @@ export default function Studio() {
   const actions = {
     create, attach, saveColor, exportFile, deleteDoc,
     newDialog: () => setDialog({ name: 'new' }),
+    importDialog: type => setDialog({ name: 'pattern-import', type }),
+    colorImportDialog: () => setDialog({ name: 'color-import' }),
+    templatesDialog: () => setDialog({ name: 'crochet-templates' }),
+    useTemplate: template => {
+      const chart = makeCrochetTemplate(template);
+      select(chart.id, [...model.current.docs, chart]);
+      requestAnimationFrame(() => document.getElementById('board')?.focus());
+      toast('템플릿을 새 코바늘 도안으로 열었습니다.');
+    },
+    saveSymbol: (name, paths) => {
+      const id = makeId();
+      saveLibrary('symbols', { id, name, paths });
+      setBrush(id);
+      setTool('brush');
+      setSelection([]);
+      setDialog(null);
+      toast('내 기호에 저장했습니다.');
+    },
+    saveMotif: name => {
+      const item = makeCrochetMotif(getActive(), selection, name);
+      if (!item) return;
+      saveLibrary('motifs', item);
+      setDialog(null);
+      pickMotif(item.id);
+      toast('내 모티프에 저장했습니다. 캔버스를 눌러 배치하세요.');
+    },
+    importChart: (chart, message = '서술 도안을 새 차트로 가져왔습니다.') => {
+      select(chart.id, [...model.current.docs, chart]);
+      requestAnimationFrame(() => document.getElementById('board')?.focus());
+      toast(message);
+    },
     confirmDelete: () => setDialog({ name: 'delete' }),
     duplicate: () => {
       const active = getActive();
@@ -249,6 +367,34 @@ export default function Studio() {
       select(copy.id, [...model.current.docs, copy]);
     },
   };
+  const crochetEditing = doc?.type === 'crochet' ? {
+    selection, customSymbols, motifs, activeMotif: motif,
+    canJoin: canJoinCrochetMarks(doc, selection),
+    canUnlink: selection.length > 0 && editableJoinIds(doc, selection).size > 0,
+    startSelection: () => {
+      setTool('select');
+      document.getElementById('board')?.focus();
+    },
+    selectLayer: indices => { setTool('select'); setSelection(indices); },
+    clearSelection: () => setSelection([]),
+    join: joinStitches,
+    pickMotif,
+    newMotif: () => setDialog({ name: 'crochet-motif' }),
+    newSymbol: () => setDialog({ name: 'crochet-symbol' }),
+    openTemplates: actions.templatesDialog,
+    setLayer: (id, flag, value) => {
+      setSelection([]);
+      change(doc.id, draft => {
+        const previous = draft.crochetLayers?.[id];
+        draft.crochetLayers = { ...draft.crochetLayers, [id]: { ...previous, [flag]: value } };
+        preserveLegacyRounds(draft);
+      });
+    },
+    setNumbers: patch => change(doc.id, draft => {
+      draft.crochetNumbers = { ...draft.crochetNumbers, ...patch };
+    }),
+  } : null;
+
   const onKeyDown = event => {
     if (dialog || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
     if ((event.metaKey || event.ctrlKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
@@ -267,12 +413,17 @@ export default function Studio() {
           <section className={'workspace ' + (paper ? 'paper-workspace' : 'chart-workspace')} aria-label={paper ? '페이퍼 편집기' : '도안 편집기'}>
             <DocumentHeading doc={doc} inputRef={titleRef} onTitle={title => change(doc.id, draft => { draft.title = title; }, false)} />
             {paper ? <PaperPreview key={doc.id} doc={doc} docs={workspace.docs} page={page} setPage={setPage} {...historyProps} />
-              : <ChartBoard key={doc.id} doc={doc} tool={tool} symbol={symbol} setTool={setTool} {...historyProps}
-                onCommit={next => change(next.id, draft => {
-                  if (next.type === 'crochet') draft.marks = next.marks;
-                  else draft.cells = next.cells;
-                })}
+              : <ChartBoard key={doc.id} doc={doc} tool={tool} symbol={symbol} custom={custom} motif={motif}
+                selection={selection} setTool={next => { setTool(next); if (next !== 'select') setSelection([]); }} {...historyProps}
+                onPick={index => setSelection(items => items.includes(index) ? items.filter(item => item !== index) : [...items, index])}
+                onPlaceMotif={placeMotif} onCommit={commitChart}
                 toggleMirror={() => change(doc.id, draft => { draft.mirror = !draft.mirror; })} />}
+            {pattern && <WrittenPattern doc={doc} pattern={pattern}
+              onReadingChange={value => change(doc.id, draft => {
+                if (draft.type === 'color') draft.colorReading = value;
+                else draft.knitReading = value;
+              })}
+              onPaper={() => setDialog({ name: 'attach', written: true })} />}
           </section>
           {paper ? <PaperTools doc={doc} docs={workspace.docs}
             onAddText={() => {
@@ -290,19 +441,36 @@ export default function Studio() {
               draft.blocks.splice(index + delta, 0, block);
             })}
             onRemove={id => change(doc.id, draft => { draft.blocks = draft.blocks.filter(item => item.id !== id); })} />
-            : <ChartTools doc={doc} symbol={symbol} onSymbol={id => { setBrush(id); setTool('brush'); }}
+            : <ChartTools key={doc.id} doc={doc} symbol={symbol} crochetEditing={crochetEditing}
+              onSymbol={id => { setBrush(id); setTool('brush'); setSelection([]); }}
               onEditColor={id => setDialog({ name: 'color', id })}
               onSize={(width, height) => {
                 if (width !== doc.width || height !== doc.height) change(doc.id, draft => resizeGrid(draft, width, height));
               }}
-              onRing={(count, radius) => change(doc.id, draft => addRing(draft, symbol, count, radius))}
+              onGauge={gauge => {
+                const previous = getDoc(doc.id)?.gauge;
+                if (previous?.stitches !== gauge?.stitches || previous?.rows !== gauge?.rows) {
+                  change(doc.id, draft => { draft.gauge = gauge; });
+                }
+              }}
+              onRing={(count, radius) => {
+                setSelection([]);
+                change(doc.id, draft => {
+                  preserveLegacyRounds(draft);
+                  const start = draft.marks.length;
+                  addRing(draft, symbol, count, radius);
+                  if (custom) for (const mark of draft.marks.slice(start)) mark.custom = custom;
+                });
+              }}
+              onImport={() => doc.type === 'color' ? actions.colorImportDialog() : actions.importDialog(doc.type)}
               onPaper={() => setDialog({ name: 'attach' })} />}
         </> : <section className="workspace empty-workspace">
           <h1>첫 도안을 만들어 보세요</h1>
           <button type="button" className="primary-button" onClick={actions.newDialog}><Icon name="plus" size={17} />새 작업</button>
         </section>}
       </main>
-      <StudioDialog state={dialog} doc={doc} docs={workspace.docs} dialogRef={dialogRef} close={() => setDialog(null)} actions={actions} />
+      <StudioDialog state={dialog} doc={doc} docs={workspace.docs} dialogRef={dialogRef}
+        writtenBlockCount={writtenBlockCount} close={() => setDialog(null)} actions={actions} />
       <div id="notice" role="status" aria-live="polite" className={notice ? 'visible' : ''}>{notice}</div>
     </div>
   );
