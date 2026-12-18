@@ -1,9 +1,11 @@
-import { TYPES, isPaper } from '../lib/patterns';
+import { TYPES, isPaper, PAPER_BLOCK_LIMIT } from '../lib/patterns';
 import { CROCHET_TEMPLATES } from '../lib/crochet-edit';
 import { Choice, Dialog } from './controls';
 import PatternImportForm from './pattern-import-form';
 import ColorImportForm from './color-import-form';
 import { CustomSymbolForm, MotifNameForm } from './crochet-tools';
+import { KnitRowForm } from './knit-tools';
+import PaperTranslation from './paper-translation';
 
 export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlockCount, close, actions }) {
   let title;
@@ -37,9 +39,17 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       title = '서술 도안 가져오기';
       content = <PatternImportForm initialType={state.type} onImport={actions.importChart} onCancel={close} />;
       break;
+    case 'knit-row':
+      title = '단별 뜨는 법 입력';
+      content = <KnitRowForm doc={doc} onSave={actions.saveKnitRow} onCancel={close} />;
+      break;
     case 'color-import':
       title = '이미지·글자 변환';
       content = <ColorImportForm onImport={chart => actions.importChart(chart, '변환한 배색 도안을 열었습니다.')} onCancel={close} />;
+      break;
+    case 'paper-translation':
+      title = '문서 번역';
+      content = <PaperTranslation doc={doc} onSave={actions.saveTranslatedPaper} onCancel={close} />;
       break;
     case 'export':
       title = '파일 내보내기';
@@ -72,12 +82,12 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       title = contentLabel + ' 넣을 페이퍼 선택';
       content = <>
         <p className="dialog-note">{doc.title || '제목 없음'}{state.written && ' · 편집할 수 있는 텍스트로 추가됩니다.'}</p>
-        {blockCount > 40 && <p className="dialog-note">뜨는 법이 길어 페이퍼 한 개에 담을 수 없습니다.</p>}
+        {blockCount > PAPER_BLOCK_LIMIT && <p className="dialog-note">뜨는 법이 길어 페이퍼 한 개에 담을 수 없습니다.</p>}
         <div className="dialog-choices">
-          {blockCount > 0 && docs.filter(item => isPaper(item) && item.blocks.length + blockCount <= 40).map(paper => (
+          {blockCount > 0 && docs.filter(item => isPaper(item) && item.blocks.length + blockCount <= PAPER_BLOCK_LIMIT).map(paper => (
             <Choice key={paper.id} icon="page" label={paper.title || '제목 없음'} onClick={() => actions.attach(doc.id, paper.id, state.written)} />
           ))}
-          {blockCount > 0 && blockCount <= 40 && (
+          {blockCount > 0 && blockCount <= PAPER_BLOCK_LIMIT && (
             <Choice icon="plus" label="새 페이퍼 만들기" onClick={() => actions.attach(doc.id, undefined, state.written)} />
           )}
         </div>

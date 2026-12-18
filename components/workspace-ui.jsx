@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { COLOR_LIMIT, CROCHET, KNIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
+import { COLOR_LIMIT, CROCHET, KNIT, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
 import { drawChart, symbolInk } from '../lib/chart';
 import { GAUGE_MAX, GAUGE_MIN, colorGauge, finishedSizeCm, validGaugeCount } from '../lib/color-gauge';
+import { COLOR_GRID_MAX, colorFrame, colorGaugeField, colorTechnique } from '../lib/color-edit';
 import { planPaperPages, renderPaperPage, resolveBlockChart } from '../lib/print';
 import Icon from './icon';
 import { IconButton } from './controls';
 import { CrochetTools } from './crochet-tools';
+import { KnitColors } from './knit-tools';
+import { ColorBorderSettings, ColorPalette, ColorTechniqueSettings } from './color-tools';
 
 export function Header({ paper, mode, status, onManage, onExport, busy, hasDocument }) {
   return (
@@ -98,6 +101,7 @@ function SymbolSample({ symbol, custom }) {
 const cmFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 
 function ColorGaugeSettings({ doc, onGauge }) {
+  const countLabel = colorTechnique(doc) === 'filet' ? '모눈 칸 수' : '코 수';
   const applied = colorGauge(doc);
   const appliedStitches = applied?.stitches;
   const appliedRows = applied?.rows;
@@ -120,7 +124,7 @@ function ColorGaugeSettings({ doc, onGauge }) {
     <section className="inspector-section" aria-labelledby="color-gauge-heading">
       <div className="section-head"><h3 id="color-gauge-heading">게이지</h3></div>
       <div className="size-fields">
-        <label>10cm당 코 수
+        <label>10cm당 {countLabel}
           <input type="number" min={GAUGE_MIN} max={GAUGE_MAX} step="any" placeholder="20" value={stitches}
             onChange={event => { const value = event.target.value; setStitches(value); applyIfComplete(value, rows); }} />
         </label>
@@ -129,7 +133,7 @@ function ColorGaugeSettings({ doc, onGauge }) {
             onChange={event => { const value = event.target.value; setRows(value); applyIfComplete(stitches, value); }} />
         </label>
       </div>
-      {invalid && <p className="gauge-hint" role="alert">코 수와 단 수는 {GAUGE_MIN}~{GAUGE_MAX} 사이로 입력하세요.</p>}
+      {invalid && <p className="gauge-hint" role="alert">{countLabel}와 단 수는 {GAUGE_MIN}~{GAUGE_MAX} 사이로 입력하세요.</p>}
       {!invalid && !size && <p className="gauge-hint">두 값을 입력하면 격자 비율과 예상 완성 크기가 표시됩니다.</p>}
       {!invalid && size && (!stitches || !rows) && <p className="gauge-hint">두 값이 채워지면 새 게이지가 적용됩니다.</p>}
       {size && <div className="gauge-result">
@@ -147,41 +151,25 @@ function ColorGaugeSettings({ doc, onGauge }) {
   );
 }
 
-export function ChartTools({ doc, symbol, crochetEditing, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper }) {
-  const counts = {};
+export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame }) {
+  const frame = doc.type === 'color' ? colorFrame(doc) : null;
+  const filet = doc.type === 'color' && colorTechnique(doc) === 'filet';
+  const frameKey = frame && [frame.width, frame.height, ...Object.values(frame.border)].join(':');
   const geometry = doc.type === 'crochet' ? crochetGeometry(doc) : null;
   const maxRadius = geometry ? Math.floor(Math.min(geometry.cx, geometry.cy, geometry.height - geometry.cy)) - 1 : 8;
-  if (doc.type === 'color') {
-    for (const value of Object.values(doc.cells)) counts[value] = (counts[value] || 0) + 1;
-  }
   return (
     <aside className="inspector" aria-label="편집 설정">
       <div className="inspector-top"><h2>편집 설정</h2></div>
-      <section className="inspector-section">
-        {doc.type === 'color' ? <>
-          <div className="section-head">
-            <h3>실 색상</h3>
-            <IconButton label="실 색상 추가" icon="plus" disabled={doc.palette.length >= COLOR_LIMIT} onClick={() => onEditColor(null)} />
-          </div>
-          <div className="palette">{doc.palette.map(color => (
-            <div key={color.id} className={'palette-row' + (symbol === color.id ? ' selected' : '')}>
-              <button type="button" className="palette-pick" aria-pressed={symbol === color.id} onClick={() => onSymbol(color.id)}>
-                <span className="swatch" style={{ '--swatch': color.hex }} /><span>{color.name}</span><small>{counts[color.id] || 0}칸</small>
-              </button>
-              <button type="button" className="palette-edit" title={color.name + ' 편집'} aria-label={color.name + ' 편집'} onClick={() => onEditColor(color.id)}>
-                <Icon name="more" size={15} />
-              </button>
-            </div>
-          ))}</div>
-        </> : <>
+      {frame ? <ColorPalette doc={doc} symbol={symbol} onSymbol={onSymbol} onEditColor={onEditColor} />
+        : <section className="inspector-section">
           <div className="section-head"><h3>뜨개 기호</h3></div>
           <div className="symbols">{Object.entries(doc.type === 'knit' ? KNIT : CROCHET).map(([id, name]) => (
             <button key={id} type="button" className="symbol-button" aria-pressed={symbol === id} onClick={() => onSymbol(id)}>
               <SymbolSample symbol={id} /><span>{name}</span>
             </button>
           ))}</div>
-        </>}
-      </section>
+        </section>}
+      {frame && <ColorTechniqueSettings doc={doc} onTechnique={onColorTechnique} />}
       {crochetEditing && <>
         <section className="inspector-section">
           <div className="section-head"><h3>내 기호</h3>
@@ -212,24 +200,41 @@ export function ChartTools({ doc, symbol, crochetEditing, onSymbol, onEditColor,
             <button type="submit" className="soft-button full"><Icon name="plus" size={15} />원형 단 추가</button>
           </form>
         </> : <>
-          <div className="section-head"><h3>격자 크기</h3></div>
-          <form key={doc.id + ':' + doc.width + ':' + doc.height} onSubmit={event => {
+          <div className="section-head"><h3>{frame ? '모티프 크기' : '격자 크기'}</h3></div>
+          <form key={frameKey || doc.width + ':' + doc.height} onSubmit={event => {
             event.preventDefault();
             const fields = new FormData(event.currentTarget);
-            onSize(Number(fields.get('width')), Number(fields.get('height')));
+            const width = Number(fields.get('width'));
+            const height = Number(fields.get('height'));
+            if (frame) onColorFrame({ width, height, border: frame.border });
+            else onSize(width, height);
           }}>
             <div className="size-fields">
-              <label>코 수<input required type="number" name="width" min={2} max={80} step={1} defaultValue={doc.width} /></label>
-              <label>단 수<input required type="number" name="height" min={2} max={80} step={1} defaultValue={doc.height} /></label>
+              <label>{filet ? '모눈 칸 수' : '코 수'}
+                <input required type="number" name="width" min={2} max={COLOR_GRID_MAX - (frame ? doc.width - frame.width : 0)}
+                  step={1} defaultValue={frame?.width ?? doc.width} />
+              </label>
+              <label>단 수
+                <input required type="number" name="height" min={2} max={COLOR_GRID_MAX - (frame ? doc.height - frame.height : 0)}
+                  step={1} defaultValue={frame?.height ?? doc.height} />
+              </label>
             </div>
             <button type="submit" className="soft-button full">크기 적용</button>
           </form>
         </>}
       </section>
-      {doc.type === 'color' && <ColorGaugeSettings key={doc.id} doc={doc} onGauge={onGauge} />}
+      {doc.type === 'knit' && <KnitColors doc={doc} tool={knitTool} paint={knitPaint}
+        onPaint={onKnitPaint} onEdit={onEditColor} canAdd={doc.palette.length < COLOR_LIMIT} />}
+      {frame && <>
+        <ColorBorderSettings key={frameKey} frame={frame} filet={filet} onApply={onColorFrame} />
+        <ColorGaugeSettings key={colorGaugeField(doc)} doc={doc} onGauge={onGauge} />
+      </>}
       <div className="inspector-end">
         {crochetEditing && <button className="soft-button full" type="button" onClick={crochetEditing.openTemplates}>
           <Icon name="ring" size={17} />코바늘 템플릿<span className="button-tail"><Icon name="right" size={15} /></span>
+        </button>}
+        {doc.type === 'knit' && <button className="soft-button full" type="button" onClick={onKnitRow}>
+          <Icon name="pencil" size={17} />단별 뜨는 법 입력<span className="button-tail"><Icon name="right" size={15} /></span>
         </button>}
         <button className="soft-button full pattern-link" type="button" onClick={onImport}>
           <Icon name={doc.type === 'color' ? 'image' : 'page'} size={17} />
@@ -287,10 +292,10 @@ export function PaperPreview({ doc, docs, page, setPage, hasUndo, hasRedo, undo,
   );
 }
 
-export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite, onMove, onRemove }) {
+export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite, onMove, onRemove, onTranslate }) {
   const file = useRef(null);
   const labels = { text: '텍스트', chart: '도안', image: '사진' };
-  const full = doc.blocks.length >= 40;
+  const full = doc.blocks.length >= PAPER_BLOCK_LIMIT;
   return (
     <aside className="inspector paper-inspector" aria-label="페이퍼 내용">
       <div className="inspector-top"><h2>페이퍼 내용</h2></div>
@@ -317,7 +322,7 @@ export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite,
                   <IconButton label="블록 삭제" icon="x" onClick={() => onRemove(block.id)} />
                 </div>
               </div>
-              {block.type === 'text' && <textarea data-block-text={block.id} aria-label={'텍스트 블록 ' + (index + 1)}
+              {block.type === 'text' && <textarea data-block-text={block.id} aria-label={'텍스트 블록 ' + (index + 1)} lang={doc.language}
                 value={block.text} maxLength={PAPER_TEXT_LIMIT} rows={4} placeholder="재료, 게이지, 뜨는 순서 등을 적으세요."
                 onChange={event => onWrite(block.id, event.target.value)} />}
               {chart && <p className="block-caption"><Icon name={TYPES[chart.type].icon} size={16} /><span>{chart.title || '제목 없음'}</span></p>}
@@ -326,7 +331,12 @@ export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite,
           );
         })}
         {!doc.blocks.length && <p className="muted empty-blocks">텍스트, 도안 또는 사진을 추가하세요.</p>}
-        {full && <p className="muted empty-blocks">페이퍼당 블록은 최대 40개입니다.</p>}
+        {full && <p className="muted empty-blocks">페이퍼당 블록은 최대 {PAPER_BLOCK_LIMIT}개입니다.</p>}
+      </div>
+      <div className="inspector-end">
+        <button type="button" className="soft-button full" onClick={onTranslate}>
+          <Icon name="translate" size={17} />문서 번역<span className="button-tail"><Icon name="right" size={15} /></span>
+        </button>
       </div>
     </aside>
   );

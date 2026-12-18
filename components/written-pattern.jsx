@@ -2,6 +2,8 @@ import Icon from './icon';
 
 export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper }) {
   const color = doc.type === 'color';
+  const knittingCounts = pattern.knittingCounts;
+  const mismatchCount = knittingCounts?.mismatches.length;
   return (
     <section className="written-pattern" id="written-pattern" aria-labelledby="written-pattern-title">
       <div className="written-pattern-head">
@@ -19,6 +21,19 @@ export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper 
           <Icon name="page" size={17} />{color ? '배색 순서를 페이퍼에 넣기' : '뜨는 법을 페이퍼에 넣기'}
         </button>
       </div>
+      {knittingCounts && pattern.rows.length > 0 && <details className="knit-counts" open={mismatchCount > 0 ? true : undefined}>
+        <summary>코 수 확인 <span>{mismatchCount ? '불일치 ' + mismatchCount + '단' : knittingCounts.comparisons ? '불일치 없음' : '비교할 단 없음'}</span></summary>
+        <p>연속으로 채운 두 단을 비교합니다. 뜨지 않는 칸에는 ‘코 없음’ 기호를 넣으세요.</p>
+        {Object.entries(knittingCounts.counts).length > 0 && <ul>
+          {Object.entries(knittingCounts.counts).map(([number, { input, output }]) => {
+            const mismatch = knittingCounts.mismatches.find(row => row.number === Number(number));
+            return <li key={number} className={mismatch ? 'has-mismatch' : undefined}>
+              <strong>{number}단</strong>
+              <span>필요 {input}코 · 뜬 후 {output}코{mismatch && ' · 이전 단에서 ' + mismatch.available + '코'}</span>
+            </li>;
+          })}
+        </ul>}
+      </details>}
       {pattern.rows.length ? <>
         <p className="written-pattern-note">{pattern.note}</p>
         <ul className="written-pattern-rows">

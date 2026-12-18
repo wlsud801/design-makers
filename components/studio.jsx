@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { addRing, COLOR_LIMIT, CROCHET, isPaper, KNIT, makeDoc, makeId, makeSample, resizeGrid } from '../lib/patterns';
+import { addRing, COLOR_LIMIT, CROCHET, isPaper, KNIT, makeDoc, makeId, makeSample, PAPER_BLOCK_LIMIT, resizeGrid } from '../lib/patterns';
 import { readWorkspace, writeWorkspace } from '../lib/storage';
 import { makeCanvas } from '../lib/chart';
 import { canJoinCrochetMarks, clearCrochetJoins, makeCrochetMotif, makeCrochetTemplate, placeCrochetMotif, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
+import { COLOR_TECHNIQUES, colorGaugeField, colorTechnique, reframeColorGrid } from '../lib/color-edit';
 import { canvasBlob, downloadFile, makePdf, planPaperPages, renderChartPage, renderPaperPage } from '../lib/print';
 import { writtenPattern, writtenPatternTextBlocks } from '../lib/written-pattern';
 import { ChartTools, DocumentHeading, Header, PaperPreview, PaperTools, Sidebar } from './workspace-ui';
@@ -21,6 +22,7 @@ export default function Studio() {
   const [notice, setNotice] = useState('');
   const [tool, setTool] = useState('brush');
   const [brush, setBrush] = useState(null);
+  const [knitPaint, setKnitPaint] = useState(undefined);
   const [selection, setSelection] = useState([]);
   const [motifId, setMotifId] = useState(null);
   const [page, setPage] = useState(0);
@@ -42,6 +44,8 @@ export default function Studio() {
     : doc?.type === 'crochet' ? [...Object.keys(CROCHET), ...customSymbols.map(item => item.id)] : Object.keys(KNIT);
   const symbol = brushes.includes(brush) ? brush : brushes[0];
   const custom = doc?.type === 'crochet' ? customSymbols.find(item => item.id === symbol) : undefined;
+  const paint = doc?.type === 'knit' && knitPaint !== null
+    ? (doc.palette.find(color => color.id === knitPaint) || doc.palette[0])?.id : null;
   const motif = tool === 'motif' ? motifs.find(item => item.id === motifId) : undefined;
 
   function toast(text) {
@@ -113,15 +117,11 @@ export default function Studio() {
     setSelection([]);
     history[direction === 'undo' ? 'redo' : 'undo'].push(active);
     change(active.id, draft => {
-      if (draft.type === 'crochet') {
+      if (!isPaper(draft)) {
         for (const key of Object.keys(draft)) if (!Object.hasOwn(previous, key)) delete draft[key];
       }
       Object.assign(draft, structuredClone(previous), { title: active.title });
       if (draft.type === 'knit') draft.knitReading = previous.knitReading || 'flat';
-      if (draft.type === 'color') {
-        draft.colorReading = previous.colorReading || 'round';
-        if (!previous.gauge) draft.gauge = null;
-      }
       if (isPaper(draft)) {
         for (const block of draft.blocks) {
           const live = active.blocks.find(item => item.id === block.id);
@@ -136,6 +136,7 @@ export default function Studio() {
       const active = getActive();
       if (active) previousByMode.current[isPaper(active) ? 'paper' : 'chart'] = active.id;
       setBrush(null);
+      setKnitPaint(undefined);
       setTool('brush');
       setSelection([]);
       setMotifId(null);
@@ -205,7 +206,10 @@ export default function Studio() {
         draft.marks = next.marks;
         draft.rings = next.rings;
         if (next.crochetLayers) draft.crochetLayers = next.crochetLayers;
-      } else draft.cells = next.cells;
+      } else {
+        draft.cells = next.cells;
+        if (next.type === 'knit' && next.knitColors) draft.knitColors = next.knitColors;
+      }
     });
   }
 
@@ -225,10 +229,10 @@ export default function Studio() {
     const blocks = written
       ? writtenPatternTextBlocks(chart, writtenPattern(chart)).map(text => ({ id: makeId(), type: 'text', text }))
       : [{ id: makeId(), type: 'chart', source: chart.id, snapshot: structuredClone(chart) }];
-    if (!blocks.length || blocks.length > 40) return;
+    if (!blocks.length || blocks.length > PAPER_BLOCK_LIMIT) return;
     if (paperId) {
       const paper = getDoc(paperId);
-      if (!isPaper(paper) || paper.blocks.length + blocks.length > 40) return;
+      if (!isPaper(paper) || paper.blocks.length + blocks.length > PAPER_BLOCK_LIMIT) return;
       change(paper.id, draft => draft.blocks.push(...blocks));
       select(paper.id);
     } else {
@@ -242,7 +246,7 @@ export default function Studio() {
 
   function saveColor(id, name, hex) {
     const active = getActive();
-    if (!active || active.type !== 'color') return;
+    if (!active || !['color', 'knit'].includes(active.type)) return;
     if (!name) { toast('실 이름을 입력하세요.'); return; }
     if (!id && active.palette.length >= COLOR_LIMIT) return;
     const key = id || makeId();
@@ -251,8 +255,27 @@ export default function Studio() {
       if (color) Object.assign(color, { name, hex });
       else draft.palette.push({ id: key, name, hex });
     });
-    setBrush(key);
+    if (active.type === 'knit') pickKnitPaint(key);
+    else setBrush(key);
     setDialog(null);
+  }
+
+  function pickKnitPaint(id) {
+    setKnitPaint(id);
+    setTool('knit-color');
+  }
+
+  function applyColorFrame(id, frame) {
+    const active = getDoc(id);
+    if (active?.type !== 'color') return;
+    const next = { ...active };
+    if (!reframeColorGrid(next, frame)) return;
+    change(id, draft => {
+      const { width, height, cells, colorBorder } = next;
+      Object.assign(draft, { width, height, cells });
+      if (colorBorder) draft.colorBorder = colorBorder;
+      else delete draft.colorBorder;
+    });
   }
 
   function deleteDoc() {
@@ -306,7 +329,7 @@ export default function Studio() {
       const { canvas, ctx } = makeCanvas(width, height);
       ctx.drawImage(image, 0, 0, width, height);
       const paper = getDoc(id);
-      if (!isPaper(paper) || paper.blocks.length >= 40) return;
+      if (!isPaper(paper) || paper.blocks.length >= PAPER_BLOCK_LIMIT) return;
       change(id, draft => draft.blocks.push({ id: makeId(), type: 'image', src: canvas.toDataURL('image/jpeg', 0.88) }));
       toast('사진을 추가했습니다.');
     } catch {
@@ -331,7 +354,18 @@ export default function Studio() {
     newDialog: () => setDialog({ name: 'new' }),
     importDialog: type => setDialog({ name: 'pattern-import', type }),
     colorImportDialog: () => setDialog({ name: 'color-import' }),
+    saveTranslatedPaper: next => {
+      select(next.id, [...model.current.docs, next]);
+      toast('번역본을 새 페이퍼로 저장했습니다.');
+    },
     templatesDialog: () => setDialog({ name: 'crochet-templates' }),
+    saveKnitRow: (number, cells) => {
+      const active = getActive();
+      if (active?.type !== 'knit') return;
+      change(active.id, draft => { draft.cells = cells; });
+      setDialog(null);
+      toast(number + '단에 뜨는 법을 적용했습니다.');
+    },
     useTemplate: template => {
       const chart = makeCrochetTemplate(template);
       select(chart.id, [...model.current.docs, chart]);
@@ -415,6 +449,7 @@ export default function Studio() {
             {paper ? <PaperPreview key={doc.id} doc={doc} docs={workspace.docs} page={page} setPage={setPage} {...historyProps} />
               : <ChartBoard key={doc.id} doc={doc} tool={tool} symbol={symbol} custom={custom} motif={motif}
                 selection={selection} setTool={next => { setTool(next); if (next !== 'select') setSelection([]); }} {...historyProps}
+                knitPaint={paint} warningRows={pattern?.knittingCounts?.mismatches.map(row => row.number)} onNotice={toast}
                 onPick={index => setSelection(items => items.includes(index) ? items.filter(item => item !== index) : [...items, index])}
                 onPlaceMotif={placeMotif} onCommit={commitChart}
                 toggleMirror={() => change(doc.id, draft => { draft.mirror = !draft.mirror; })} />}
@@ -427,11 +462,14 @@ export default function Studio() {
           </section>
           {paper ? <PaperTools doc={doc} docs={workspace.docs}
             onAddText={() => {
+              const active = getDoc(doc.id);
+              if (!isPaper(active) || active.blocks.length >= PAPER_BLOCK_LIMIT) return;
               const id = makeId();
               change(doc.id, draft => draft.blocks.push({ id, type: 'text', text: '' }));
               requestAnimationFrame(() => document.querySelector('[data-block-text="' + id + '"]')?.focus());
             }}
             onAddChart={() => setDialog({ name: 'insert' })}
+            onTranslate={() => setDialog({ name: 'paper-translation' })}
             onPhoto={file => addPhoto(file, doc.id)}
             onWrite={(id, text) => change(doc.id, draft => { draft.blocks.find(item => item.id === id).text = text; }, false)}
             onMove={(id, delta) => change(doc.id, draft => {
@@ -442,15 +480,24 @@ export default function Studio() {
             })}
             onRemove={id => change(doc.id, draft => { draft.blocks = draft.blocks.filter(item => item.id !== id); })} />
             : <ChartTools key={doc.id} doc={doc} symbol={symbol} crochetEditing={crochetEditing}
+              knitTool={tool} knitPaint={paint} onKnitPaint={pickKnitPaint} onKnitRow={() => setDialog({ name: 'knit-row' })}
               onSymbol={id => { setBrush(id); setTool('brush'); setSelection([]); }}
               onEditColor={id => setDialog({ name: 'color', id })}
               onSize={(width, height) => {
                 if (width !== doc.width || height !== doc.height) change(doc.id, draft => resizeGrid(draft, width, height));
               }}
+              onColorFrame={frame => applyColorFrame(doc.id, frame)}
+              onColorTechnique={technique => {
+                if (Object.hasOwn(COLOR_TECHNIQUES, technique) && technique !== colorTechnique(doc)) {
+                  change(doc.id, draft => { draft.colorTechnique = technique; });
+                }
+              }}
               onGauge={gauge => {
-                const previous = getDoc(doc.id)?.gauge;
+                const active = getDoc(doc.id);
+                const field = colorGaugeField(active);
+                const previous = active[field];
                 if (previous?.stitches !== gauge?.stitches || previous?.rows !== gauge?.rows) {
-                  change(doc.id, draft => { draft.gauge = gauge; });
+                  change(doc.id, draft => { draft[field] = gauge; });
                 }
               }}
               onRing={(count, radius) => {
