@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { drawChart } from '../lib/chart';
 import { cellAspectRatio } from '../lib/color-gauge';
 import { colorTechnique } from '../lib/color-edit';
 import { crochetGeometry, knitSpan } from '../lib/patterns';
-import { isProtectedBand, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
+import { clearCrochetJoins, isProtectedBand, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
 import { includeWholeKnitSymbols, knitRect, knitRepeatTarget, paintKnitArea, putKnitSymbol, repeatKnitArea } from '../lib/knit-edit';
 import { IconButton } from './controls';
 
@@ -64,23 +65,28 @@ function putMark(doc, point, tool, symbol, custom) {
   return changed;
 }
 
-export default function ChartBoard({ doc, tool, symbol, custom, selection, motif, knitPaint, warningRows, onNotice, onPick, onPlaceMotif, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }) {
+export default function ChartBoard({ doc, tool, symbol, custom, selection, canJoin, onJoin, motif, knitPaint, warningRows, onNotice, onPick, onSelect, onPlaceMotif, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }) {
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
+  const [joinMenu, setJoinMenu] = useState(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const canvas = useRef(null);
+  const joinMenuRef = useRef(null);
   const viewport = useRef(null);
   const status = useRef(null);
   const dimension = useRef(null);
   const cursor = useRef(null);
   const stroke = useRef(null);
+  const clipboard = useRef([]);
   const geometry = useRef(null);
   const repeatBox = useRef(null);
   const repeatSource = useRef(null);
   const repeatAnchor = useRef(null);
-  const model = useRef({ doc, tool, symbol, custom, selection, motif, warningRows });
+  const model = useRef({ doc, tool, symbol, custom, selection, canJoin, motif, warningRows });
   const free = doc.type === 'crochet';
   const knit = doc.type === 'knit';
   const cellAspect = cellAspectRatio(doc);
+  const activeJoinMenu = (free || knit) && tool === 'select' && selection.length && joinMenu?.selection === selection ? joinMenu : null;
 
   function redraw() {
     if (!canvas.current || !geometry.current) return;
@@ -99,6 +105,21 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
     const frame = drawChart(ctx, drawing, { x: 0, y: 0, width, height },
       { hover, selection: active.selection, warningRows: active.warningRows });
     geometry.current.frame = frame;
+    if (stroke.current?.tool === 'select' && stroke.current.point) {
+      const start = stroke.current.start;
+      const end = stroke.current.point;
+      const left = Math.min(start.x, end.x);
+      const top = Math.min(start.y, end.y);
+      ctx.save();
+      ctx.fillStyle = '#45836b24';
+      ctx.strokeStyle = '#315f4e';
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(frame.x + left * frame.stepX, frame.y + top * frame.stepY,
+        (Math.abs(end.x - start.x) || 0.12) * frame.stepX, (Math.abs(end.y - start.y) || 0.12) * frame.stepY);
+      ctx.strokeRect(frame.x + left * frame.stepX, frame.y + top * frame.stepY,
+        (Math.abs(end.x - start.x) || 0.12) * frame.stepX, (Math.abs(end.y - start.y) || 0.12) * frame.stepY);
+      ctx.restore();
+    }
     if (knit) drawRepeatOverlay(ctx, frame, active.tool);
     const columnUnit = drawing.type === 'color' && colorTechnique(drawing) === 'filet' ? '칸' : '코';
     dimension.current.textContent = free ? drawing.marks.length + '개 기호' : drawing.width + columnUnit + ' × ' + drawing.height + '단';
@@ -109,7 +130,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
       : cursor.current && !free
       ? (drawing.width - cursor.current.x) + columnUnit + ' · ' + (drawing.height - cursor.current.y) + '단'
       : free ? ({
-        select: '기호를 하나씩 눌러 선택하거나 해제하세요.',
+        select: '드래그로 여러 기호를 선택하고 우클릭해 편집하세요.',
         motif: '캔버스를 눌러 모티프를 놓으세요.',
         erase: '캔버스에서 지울 기호를 누르세요.',
       })[active.tool] || '캔버스를 눌러 기호를 놓으세요.' : '클릭하거나 드래그해 칸을 편집하세요.';
@@ -125,9 +146,30 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
       repeatSource.current = null;
       repeatAnchor.current = null;
     }
-    model.current = { doc, tool, symbol, custom, selection, motif, warningRows };
+    model.current = { doc, tool, symbol, custom, selection, canJoin, motif, warningRows };
     redraw();
   });
+
+  useLayoutEffect(() => {
+    if (!activeJoinMenu) return;
+    const menu = joinMenuRef.current;
+    const margin = 8;
+    const { clientWidth, clientHeight } = document.documentElement;
+    menu.style.left = Math.max(margin, Math.min(activeJoinMenu.x, clientWidth - menu.offsetWidth - margin)) + 'px';
+    menu.style.top = Math.max(margin, Math.min(activeJoinMenu.y, clientHeight - menu.offsetHeight - margin)) + 'px';
+    menu.querySelector('button').focus({ preventScroll: true });
+
+    const dismiss = () => setJoinMenu(null);
+    const dismissOutside = event => { if (!menu.contains(event.target)) dismiss(); };
+    window.addEventListener('pointerdown', dismissOutside, true);
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    return () => {
+      window.removeEventListener('pointerdown', dismissOutside, true);
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [activeJoinMenu]);
 
   useEffect(() => {
     const fit = () => {
@@ -177,6 +219,10 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
     const brush = stroke.current;
     if (!brush || !next) return;
     const previous = brush.point;
+    if (brush.tool === 'select') {
+      brush.point = next;
+      return;
+    }
     if (brush.tool === 'repeat') {
       brush.point = next;
       return;
@@ -287,6 +333,27 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
       const point = pointAt(event, true) || active.point;
       if (active.side) applyRepeat(active.side, point);
       else repeatSource.current = includeWholeKnitSymbols(doc, knitRect(active.start, point));
+    } else if (active.tool === 'select' && (free || knit)) {
+      const point = (free ? pointAt(event) : pointAt(event, true)) || active.point;
+      const moved = Math.hypot(point.x - active.start.x, point.y - active.start.y) > 0.18;
+      if (moved) {
+        const left = Math.min(active.start.x, point.x);
+        const right = Math.max(active.start.x, point.x);
+        const top = Math.min(active.start.y, point.y);
+        const bottom = Math.max(active.start.y, point.y);
+        const protectedIndices = free ? protectedMarks(doc) : null;
+        const picked = free
+          ? doc.marks.flatMap((mark, index) => !protectedIndices.has(index) && mark.x >= left && mark.x <= right && mark.y >= top && mark.y <= bottom ? [index] : [])
+          : Array.from({ length: (Math.floor(bottom) - Math.floor(top) + 1) * (Math.floor(right) - Math.floor(left) + 1) }, (_, index) => {
+            const columns = Math.floor(right) - Math.floor(left) + 1;
+            return (Math.floor(top) + Math.floor(index / columns)) * doc.width + Math.floor(left) + index % columns;
+          });
+        onSelect(picked, active.additive);
+      } else {
+        const index = free ? nearestCrochetMark(doc, point, 0.48, protectedMarks(doc)) : point.y * doc.width + point.x;
+        if (!free || index >= 0) onPick(index);
+        else if (!active.additive) onSelect([], false);
+      }
     } else if (active.edited) {
       model.current.doc = active.draft;
       onCommit(active.draft);
@@ -294,19 +361,254 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
     redraw();
   }
 
+  function copySelectedMarks() {
+    if (!selection.length) return false;
+    if (free) {
+      const protectedIndices = protectedMarks(doc);
+      const marks = selection.filter(index => !protectedIndices.has(index) && doc.marks[index]).map(index => doc.marks[index]);
+      if (!marks.length) return false;
+      const left = Math.min(...marks.map(mark => mark.x));
+      const top = Math.min(...marks.map(mark => mark.y));
+      clipboard.current = { type: 'crochet', items: marks.map(mark => {
+        const copy = { ...structuredClone(mark), x: mark.x - left, y: mark.y - top };
+        delete copy.joinId;
+        delete copy.joinType;
+        return copy;
+      }) };
+    } else if (knit) {
+      const xs = selection.map(key => key % doc.width);
+      const ys = selection.map(key => Math.floor(key / doc.width));
+      const rect = includeWholeKnitSymbols(doc, { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
+      const selectedCells = new Set(selection);
+      const items = [];
+      const colors = [];
+      for (let y = rect.top; y <= rect.bottom; y++) for (let x = rect.left; x <= rect.right; x++) {
+        const key = y * doc.width + x;
+        const symbol = doc.cells[key];
+        const intersects = symbol && Array.from({ length: knitSpan(symbol) }, (_, offset) => selectedCells.has(y * doc.width + x + offset)).some(Boolean);
+        if (intersects) items.push({ x: x - rect.left, y: y - rect.top, symbol });
+        if (selectedCells.has(key) && doc.knitColors?.[key]) colors.push({ x: x - rect.left, y: y - rect.top, color: doc.knitColors[key] });
+      }
+      clipboard.current = { type: 'knit', width: rect.right - rect.left + 1, height: rect.bottom - rect.top + 1, items, colors };
+    } else return false;
+    return true;
+  }
+
+  function deleteSelectedMarks() {
+    if (!selection.length || (!free && !knit)) return false;
+    const draft = editDraft();
+    if (free) {
+      const protectedIndices = protectedMarks(doc);
+      const indices = selection.filter(index => !protectedIndices.has(index) && doc.marks[index]);
+      if (!indices.length) return false;
+      const joins = new Set(indices.map(index => doc.marks[index]?.joinId).filter(Boolean));
+      for (const index of indices.sort((a, b) => b - a)) draft.marks.splice(index, 1);
+      if (joins.size) clearCrochetJoins(draft.marks, joins);
+    } else {
+      for (const key of selection) {
+        const x = key % doc.width;
+        const y = Math.floor(key / doc.width);
+        putKnitSymbol(draft, { x, y }, null);
+        if (draft.knitColors) delete draft.knitColors[key];
+      }
+    }
+    onSelect([], false);
+    model.current.doc = draft;
+    onCommit(draft);
+    return true;
+  }
+
+  function pasteSelectedMarks(duplicate = false) {
+    if (!free && !knit) return false;
+    if (duplicate && !copySelectedMarks()) return false;
+    if (!clipboard.current?.items?.length && !clipboard.current?.colors?.length) return false;
+    const selectedXs = selection.map(key => free ? doc.marks[key]?.x : key % doc.width).filter(Number.isFinite);
+    const selectedYs = selection.map(key => free ? doc.marks[key]?.y : Math.floor(key / doc.width)).filter(Number.isFinite);
+    const originX = selectedXs.length ? Math.min(...selectedXs) : Math.floor(doc.width / 2);
+    const originY = selectedYs.length ? Math.min(...selectedYs) : Math.floor(doc.height / 2);
+    const offset = duplicate ? (free ? 0.5 : 1) : (free ? 0.75 : 1);
+    const draft = editDraft();
+    if (free && clipboard.current.type === 'crochet') {
+      const start = draft.marks.length;
+      const pasted = clipboard.current.items.map(mark => ({ ...structuredClone(mark),
+        x: Math.max(0.48, Math.min(doc.width - 0.48, originX + mark.x + offset)),
+        y: Math.max(0.48, Math.min(doc.height - 0.48, originY + mark.y + offset)),
+      }));
+      draft.marks.push(...pasted);
+      onSelect(pasted.map((_, index) => start + index), false);
+    } else if (knit && clipboard.current.type === 'knit') {
+      for (const item of clipboard.current.items) {
+        const x = Math.max(0, Math.min(doc.width - 1, originX + item.x + offset));
+        const y = Math.max(0, Math.min(doc.height - 1, originY + item.y + offset));
+        putKnitSymbol(draft, { x, y }, item.symbol);
+      }
+      for (const item of clipboard.current.colors) {
+        const x = Math.max(0, Math.min(doc.width - 1, originX + item.x + offset));
+        const y = Math.max(0, Math.min(doc.height - 1, originY + item.y + offset));
+        paintKnitArea(draft, knitRect({ x, y }, { x, y }), item.color);
+      }
+    } else return false;
+    model.current.doc = draft;
+    onCommit(draft);
+    return true;
+  }
+
+  function transformKnitSelection(action) {
+    if (!knit || !selection.length) return false;
+    const xs = selection.map(key => key % doc.width);
+    const ys = selection.map(key => Math.floor(key / doc.width));
+    const rect = includeWholeKnitSymbols(doc, { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
+    const draft = editDraft();
+    if (action === 'toggle') {
+      let changed = false;
+      for (const key of selection) {
+        const current = draft.cells[key];
+        const next = current === 'knit' ? 'purl' : current === 'purl' ? 'knit' : current;
+        if (next && next !== current) { draft.cells[key] = next; changed = true; }
+      }
+      if (!changed) return false;
+    } else {
+      const symbols = [];
+      const colors = [];
+      for (let y = rect.top; y <= rect.bottom; y++) for (let x = rect.left; x <= rect.right; x++) {
+        const key = y * doc.width + x;
+        if (draft.cells[key]) symbols.push({ x, y, symbol: draft.cells[key], span: knitSpan(draft.cells[key]) });
+        if (draft.knitColors?.[key]) colors.push({ x, y, color: draft.knitColors[key] });
+      }
+      for (let y = rect.top; y <= rect.bottom; y++) for (let x = rect.left; x <= rect.right; x++) {
+        putKnitSymbol(draft, { x, y }, null);
+        if (draft.knitColors) delete draft.knitColors[y * doc.width + x];
+      }
+      for (const item of symbols) {
+        const flipX = action === 'flipX' || action === 'rotate';
+        const flipY = action === 'flipY' || action === 'rotate';
+        const x = flipX ? rect.left + rect.right + 1 - item.x - item.span : item.x;
+        const y = flipY ? rect.top + rect.bottom - item.y : item.y;
+        putKnitSymbol(draft, { x, y }, item.symbol);
+      }
+      for (const item of colors) {
+        const x = action === 'flipX' || action === 'rotate' ? rect.left + rect.right - item.x : item.x;
+        const y = action === 'flipY' || action === 'rotate' ? rect.top + rect.bottom - item.y : item.y;
+        paintKnitArea(draft, knitRect({ x, y }, { x, y }), item.color);
+      }
+    }
+    model.current.doc = draft;
+    onCommit(draft);
+    return true;
+  }
+
+  function runContextAction(action) {
+    setJoinMenu(null);
+    if (action === 'copy') copySelectedMarks();
+    else if (action === 'cut') { if (copySelectedMarks()) deleteSelectedMarks(); }
+    else if (action === 'duplicate') pasteSelectedMarks(true);
+    else if (action === 'paste') pasteSelectedMarks(false);
+    else if (action === 'delete') deleteSelectedMarks();
+    else if (action === 'inc' || action === 'dec') onJoin(action);
+    else if (action === 'unlink') onJoin(null);
+    else if (['flipX', 'flipY', 'rotate', 'toggle'].includes(action)) transformKnitSelection(action);
+    canvas.current.focus({ preventScroll: true });
+  }
+
+  function onContextMenu(event) {
+    if ((!free && !knit) || tool !== 'select' || !selection.length) return;
+    const point = pointAt(event);
+    const index = !point ? -1 : free ? nearestCrochetMark(doc, point, 0.48, protectedMarks(doc)) : point.y * doc.width + point.x;
+    if (!selection.includes(index)) return;
+    event.preventDefault();
+    setJoinMenu({ x: event.clientX, y: event.clientY, selection });
+  }
+
+  function closeJoinMenu() {
+    setJoinMenu(null);
+    canvas.current.focus({ preventScroll: true });
+  }
+
+  function onJoinMenuKeyDown(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeJoinMenu();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const items = [...event.currentTarget.querySelectorAll('button')];
+    const index = items.indexOf(event.target);
+    const next = {
+      Home: 0,
+      End: items.length - 1,
+      ArrowUp: (index - 1 + items.length) % items.length,
+      ArrowDown: (index + 1) % items.length,
+    };
+    items[next[event.key]].focus({ preventScroll: true });
+  }
+
   function onKeyDown(event) {
     const frame = geometry.current?.frame;
     if (!frame) return;
-    const vector = vectors[event.key];
-    const mark = ['Enter', ' ', 'Backspace', 'Delete'].includes(event.key);
-    if (tool === 'repeat' && event.key === 'Escape') {
-      repeatSource.current = null;
-      repeatAnchor.current = null;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (showShortcuts) setShowShortcuts(false);
+      else if (tool === 'repeat') { repeatSource.current = null; repeatAnchor.current = null; redraw(); }
+      else if ((free || knit) && tool === 'select') onSelect([], false);
+      else if (tool === 'motif') setTool('brush');
+      return;
+    }
+    if (event.key === '?' && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      setShowShortcuts(true);
+      return;
+    }
+    if ((free || knit) && tool === 'select' && selection.length && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      const { width, height } = geometry.current;
+      const bounds = canvas.current.getBoundingClientRect();
+      const mark = free ? doc.marks[selection[0]] : { x: selection[0] % doc.width, y: Math.floor(selection[0] / doc.width) };
+      setJoinMenu({
+        x: bounds.left + (frame.x + mark.x * frame.stepX) * bounds.width / width,
+        y: bounds.top + (frame.y + mark.y * frame.stepY) * bounds.height / height,
+        selection,
+      });
+      return;
+    }
+    const command = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (command && ['a', 'c', 'x', 'v', 'd'].includes(key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === 'a' && free) {
+        const protectedIndices = protectedMarks(doc);
+        onSelect(doc.marks.flatMap((mark, index) => protectedIndices.has(index) ? [] : [index]), false);
+      }
+      if (key === 'a' && knit) onSelect(Array.from({ length: doc.width * doc.height }, (_, index) => index), false);
+      if (key === 'c') copySelectedMarks();
+      if (key === 'x') { if (copySelectedMarks()) deleteSelectedMarks(); }
+      if (key === 'v') pasteSelectedMarks(false);
+      if (key === 'd') pasteSelectedMarks(true);
       redraw();
       return;
     }
+    if (command && ['=', '+', '-', '0'].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === '0') setZoom(1);
+      else stepZoom(event.key === '-' ? -1 : 1);
+      return;
+    }
+    if (!command && !event.altKey && ['e', 'v', 'b'].includes(key)) {
+      if (key === 'e') { setTool('brush'); onSelect([], false); }
+      if (key === 'v' && (free || knit)) setTool('select');
+      if (key === 'b' && knit) setTool('knit-color');
+      return;
+    }
+    const vector = vectors[event.key];
+    const mark = ['Enter', ' ', 'Backspace', 'Delete'].includes(event.key);
     if (!vector && !mark) return;
     event.preventDefault();
+    if ((free || knit) && selection.length && ['Backspace', 'Delete'].includes(event.key)) {
+      deleteSelectedMarks();
+      redraw();
+      return;
+    }
     const point = cursor.current || { x: Math.floor(frame.width / 2), y: Math.floor(frame.height / 2) };
     if (vector) {
       const [dx, dy] = vector;
@@ -317,6 +619,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
     } else {
       cursor.current = point;
       const erase = ['Backspace', 'Delete'].includes(event.key);
+      if (!erase && tool === 'select') return;
       if (!erase && free && pickOrPlace(point)) return;
       if (tool === 'repeat') {
         if (!erase && repeatAnchor.current) {
@@ -340,6 +643,14 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
   }
 
   const stepZoom = delta => setZoom(value => zoomLevels[Math.max(0, Math.min(zoomLevels.length - 1, zoomLevels.indexOf(value) + delta))]);
+  const linkedSelection = free && selection.some(index => doc.marks[index]?.joinId);
+  const contextItems = [
+    ['copy', '복사'], ['cut', '잘라내기'], ['duplicate', '복제'],
+    ...((clipboard.current?.items?.length || clipboard.current?.colors?.length) ? [['paste', '붙여넣기']] : []), ['delete', '삭제'],
+    ...(canJoin ? [['inc', '늘림으로 연결'], ['dec', '줄임으로 연결']] : []),
+    ...(linkedSelection ? [['unlink', '연결 해제']] : []),
+    ...(knit ? [['flipX', '좌우 반전'], ['flipY', '상하 반전'], ['rotate', '180° 회전'], ['toggle', '겉뜨기·안뜨기 전환']] : []),
+  ];
 
   return (
     <div className="canvas-shell">
@@ -349,12 +660,13 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
           <IconButton label="지우개" icon="eraser" aria-pressed={tool === 'erase'} onClick={() => setTool('erase')} />
           {knit && <IconButton label="대바늘 배색" icon="paint" aria-pressed={tool === 'knit-color'} onClick={() => setTool('knit-color')} />}
           {knit && <IconButton label="무늬 반복" icon="copy" aria-pressed={tool === 'repeat'} onClick={() => setTool('repeat')} />}
-          {free && <IconButton label="코 선택" icon="select" aria-pressed={tool === 'select'} onClick={() => setTool('select')} />}
+          {(free || knit) && <IconButton label={free ? '기호 선택' : '칸 선택'} icon="select" aria-pressed={tool === 'select'} onClick={() => setTool('select')} />}
           {doc.type === 'color' && <IconButton label="좌우 대칭" icon="mirror" aria-pressed={doc.mirror} onClick={toggleMirror} />}
           {free && <IconButton label="격자에 맞추기" icon="crosshair" aria-pressed={snap} onClick={() => setSnap(!snap)} />}
           <span className="toolbar-divider" />
           <IconButton label="실행 취소" icon="undo" disabled={!hasUndo} onClick={undo} />
           <IconButton label="다시 실행" icon="redo" disabled={!hasRedo} onClick={redo} />
+          <button type="button" className="shortcut-help-button" title="단축키 도움말 (?)" aria-label="단축키 도움말" onClick={() => setShowShortcuts(true)}>?</button>
         </div>
         <div className="zoom-controls">
           <IconButton label="축소" icon="minus" disabled={zoom === zoomLevels[0]} onClick={() => stepZoom(-1)} />
@@ -369,12 +681,20 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
             ? '무늬 선택 캔버스. Enter로 시작하고 방향키로 범위를 정한 뒤 Enter로 끝냅니다.'
             : '도안 편집 캔버스. 방향키로 이동하고 Enter로 입력합니다.'}
             onKeyDown={onKeyDown}
+            onContextMenu={onContextMenu}
             onPointerDown={event => {
               if (event.button !== 0 || stroke.current) return;
               const point = pointAt(event);
               if (!point) return;
               event.preventDefault();
               canvas.current.focus({ preventScroll: true });
+              if ((free || knit) && tool === 'select') {
+                canvas.current.setPointerCapture(event.pointerId);
+                cursor.current = point;
+                stroke.current = { tool: 'select', start: point, point, pointer: event.pointerId, additive: event.shiftKey };
+                redraw();
+                return;
+              }
               if (free && pickOrPlace(point)) return;
               canvas.current.setPointerCapture(event.pointerId);
               cursor.current = point;
@@ -416,6 +736,38 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, motif
         </div>
       </div>
       <div className="canvas-status"><span ref={dimension} id="chart-dim" /><span ref={status} id="chart-hint" /></div>
+      {activeJoinMenu && createPortal(
+        <div className="crochet-join-menu" ref={joinMenuRef} role="menu" aria-label="선택한 기호 편집"
+          onKeyDown={onJoinMenuKeyDown} onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setJoinMenu(null);
+          }}>
+          {contextItems.map(([action, label]) => (
+            <button key={action} type="button" role="menuitem" tabIndex={-1} onClick={() => runContextAction(action)}>{label}</button>
+          ))}
+        </div>, document.body)}
+      {showShortcuts && createPortal(
+        <div className="shortcut-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowShortcuts(false); }}>
+          <section className="shortcut-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcut-heading" onKeyDown={event => {
+            if (event.key === 'Escape') { event.preventDefault(); setShowShortcuts(false); }
+          }}>
+            <div className="shortcut-dialog-head"><h2 id="shortcut-heading">편집 단축키</h2><button autoFocus type="button" aria-label="닫기" onClick={() => setShowShortcuts(false)}>×</button></div>
+            <dl>
+              <div><dt>기호 배치 도구</dt><dd><kbd>E</kbd></dd></div>
+              {(free || knit) && <div><dt>{free ? '기호' : '칸'} 선택 도구</dt><dd><kbd>V</kbd></dd></div>}
+              {(free || knit) && <div><dt>드래그 선택에 더하기</dt><dd><kbd>Shift</kbd> + 드래그</dd></div>}
+              {knit && <div><dt>대바늘 배색 도구</dt><dd><kbd>B</kbd></dd></div>}
+              <div><dt>캔버스 커서 이동</dt><dd><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd></dd></div>
+              <div><dt>현재 도구 입력</dt><dd><kbd>Enter</kbd></dd></div>
+              <div><dt>기호·칸 삭제</dt><dd><kbd>Delete</kbd></dd></div>
+              {(free || knit) && <div><dt>전체 선택 · 복사 · 잘라내기 · 붙여넣기 · 복제</dt><dd><kbd>⌘/Ctrl</kbd> + <kbd>A</kbd>/<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>/<kbd>D</kbd></dd></div>}
+              <div><dt>실행 취소 · 다시 실행</dt><dd><kbd>⌘/Ctrl</kbd> + <kbd>Z</kbd> · <kbd>Shift</kbd> + <kbd>Z</kbd></dd></div>
+              <div><dt>확대 · 축소 · 배율 초기화</dt><dd><kbd>⌘/Ctrl</kbd> + <kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd></dd></div>
+              {(free || knit) && <div><dt>{free ? '기호 연결·편집 메뉴' : '선택 칸 편집 메뉴'}</dt><dd><kbd>우클릭</kbd> 또는 <kbd>Shift</kbd> + <kbd>F10</kbd></dd></div>}
+              <div><dt>도움말 · 선택 해제</dt><dd><kbd>?</kbd> · <kbd>Esc</kbd></dd></div>
+            </dl>
+            <p>단축키는 차트 캔버스에 포커스가 있을 때 동작합니다.</p>
+          </section>
+        </div>, document.body)}
     </div>
   );
 }

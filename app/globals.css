@@ -158,6 +158,28 @@ svg { flex-shrink: 0; }
 }
 #board { display: block; touch-action: none; cursor: crosshair; }
 #board:focus-visible { border-radius: 2px; outline-offset: 0; }
+.crochet-join-menu {
+  position: fixed; z-index: 6; min-width: 140px; max-height: min(75dvh, 480px); overflow: auto; padding: 4px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--white); box-shadow: 0 4px 16px #293e3226;
+}
+.crochet-join-menu button {
+  display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
+  background: none; text-align: left; font-size: 13px;
+}
+.crochet-join-menu button:is(:hover, :focus-visible) { background: var(--green-soft); outline-offset: -2px; }
+.shortcut-help-button { width: 29px; height: 29px; display: inline-grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--white); color: var(--green-dark); font-size: 14px; font-weight: 760; }
+.shortcut-help-button:hover { background: var(--green-soft); }
+.shortcut-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: #20382e57; }
+.shortcut-dialog { width: min(450px, 100%); max-height: min(680px, 85dvh); overflow: auto; padding: 17px; border: 1px solid #dce4d9; border-radius: 13px; background: var(--paper); box-shadow: 0 20px 85px #18382c32; }
+.shortcut-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.shortcut-dialog-head h2 { font-size: 17px; }
+.shortcut-dialog-head button { width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 23px; }
+.shortcut-dialog dl { margin: 0; }
+.shortcut-dialog dl > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid #e5e8df; font-size: 12px; }
+.shortcut-dialog dt { min-width: 0; }
+.shortcut-dialog dd { margin: 0; text-align: right; white-space: nowrap; }
+.shortcut-dialog kbd { display: inline-block; padding: 2px 5px; border: 1px solid #d5ddd2; border-radius: 4px; background: var(--white); color: var(--ink); font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.5; }
+.shortcut-dialog p { margin-top: 10px; color: var(--muted); font-size: 11px; }
 .canvas-status {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
   min-height: 39px; padding: 7px 14px; border-top: 1px solid #e1e5dc;

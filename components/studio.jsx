@@ -497,8 +497,10 @@ export default function Studio() {
               : paper ? <PaperPreview key={doc.id} doc={doc} docs={workspace.docs} page={page} setPage={setPage} {...historyProps} />
               : <ChartBoard key={doc.id} doc={doc} tool={tool} symbol={symbol} custom={custom} motif={motif}
                 selection={selection} setTool={next => { setTool(next); if (next !== 'select') setSelection([]); }} {...historyProps}
+                canJoin={crochetEditing?.canJoin} onJoin={crochetEditing?.join}
                 knitPaint={paint} warningRows={pattern?.knittingCounts?.mismatches.map(row => row.number)} onNotice={toast}
                 onPick={index => setSelection(items => items.includes(index) ? items.filter(item => item !== index) : [...items, index])}
+                onSelect={(indices, additive) => setSelection(items => additive ? [...new Set([...items, ...indices])] : indices)}
                 onPlaceMotif={placeMotif} onCommit={commitChart}
                 toggleMirror={() => change(doc.id, draft => { draft.mirror = !draft.mirror; })} />}
             {pattern && <WrittenPattern doc={doc} pattern={pattern}
