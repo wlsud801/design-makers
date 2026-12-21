@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { COLOR_LIMIT, CROCHET, KNIT, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
+import { COLOR_LIMIT, CROCHET, CROCHET_CATEGORIES, KNIT, KNIT_CATEGORIES, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
 import { drawChart, symbolInk } from '../lib/chart';
 import { GAUGE_MAX, GAUGE_MIN, colorGauge, finishedSizeCm, validGaugeCount } from '../lib/color-gauge';
 import { COLOR_GRID_MAX, colorFrame, colorGaugeField, colorTechnique } from '../lib/color-edit';
@@ -153,22 +153,40 @@ function ColorGaugeSettings({ doc, onGauge }) {
 }
 
 export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame, onAssistant, onPatternFile, onPreview }) {
+  const [symbolSearch, setSymbolSearch] = useState('');
+  const [openCategory, setOpenCategory] = useState('기본');
   const frame = doc.type === 'color' ? colorFrame(doc) : null;
   const filet = doc.type === 'color' && colorTechnique(doc) === 'filet';
   const frameKey = frame && [frame.width, frame.height, ...Object.values(frame.border)].join(':');
   const geometry = doc.type === 'crochet' ? crochetGeometry(doc) : null;
   const maxRadius = geometry ? Math.floor(Math.min(geometry.cx, geometry.cy, geometry.height - geometry.cy)) - 1 : 8;
+  const symbolCategories = doc.type === 'knit' ? KNIT_CATEGORIES : CROCHET_CATEGORIES;
+  const symbolMatchCount = symbolCategories.reduce((total, category) => total + category.symbols.filter(([id, name]) => !symbolSearch || (name + ' ' + id).toLowerCase().includes(symbolSearch.toLowerCase())).length, 0);
   return (
     <aside className="inspector" aria-label="편집 설정">
       <div className="inspector-top"><h2>편집 설정</h2></div>
       {frame ? <ColorPalette doc={doc} symbol={symbol} onSymbol={onSymbol} onEditColor={onEditColor} />
         : <section className="inspector-section">
-          <div className="section-head"><h3>뜨개 기호</h3></div>
-          <div className="symbols">{Object.entries(doc.type === 'knit' ? KNIT : CROCHET).map(([id, name]) => (
-            <button key={id} type="button" className="symbol-button" aria-pressed={symbol === id} onClick={() => onSymbol(id)}>
-              <SymbolSample symbol={id} /><span>{name}</span>
-            </button>
-          ))}</div>
+          <div className="section-head"><h3>뜨개 기호</h3><span className="symbol-count">{Object.keys(doc.type === 'knit' ? KNIT : CROCHET).length}개</span></div>
+          <label className="symbol-search"><input type="search" aria-label="기호 검색" value={symbolSearch} placeholder="기호 이름 검색" onChange={event => setSymbolSearch(event.target.value)} /></label>
+          <div className="symbol-categories">
+            {symbolCategories.map(category => {
+              const visible = category.symbols.filter(([id, name]) => !symbolSearch || (name + ' ' + id).toLowerCase().includes(symbolSearch.toLowerCase()));
+              if (!visible.length) return null;
+              const open = symbolSearch ? true : openCategory === category.name;
+              return <section className="symbol-category" key={category.name}>
+                <button type="button" className="symbol-category-toggle" aria-expanded={open} onClick={() => setOpenCategory(open ? '' : category.name)}>
+                  <span>{category.name}</span><small>{visible.length}</small><Icon name={open ? 'down' : 'right'} size={14} />
+                </button>
+                {open && <div className="symbols">{visible.map(([id, name]) => (
+                  <button key={id} type="button" title={name} className="symbol-button" aria-pressed={symbol === id} onClick={() => onSymbol(id)}>
+                    <SymbolSample symbol={id} /><span>{name}</span>
+                  </button>
+                ))}</div>}
+              </section>;
+            })}
+            {symbolSearch && !symbolMatchCount && <p className="symbol-empty">일치하는 기호가 없습니다.</p>}
+          </div>
         </section>}
       {frame && <ColorTechniqueSettings doc={doc} onTechnique={onColorTechnique} />}
       {crochetEditing && <>
