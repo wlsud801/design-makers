@@ -7,6 +7,7 @@ const glyphs = {
   translate: <><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="4" ry="8.5"/><path d="M3.5 12h17"/></>,
   plus: <><path d="M12 5v14M5 12h14"/></>,
   minus: <><path d="M5 12h14"/></>,
+  cloud: <path d="M6 18a4 4 0 1 1 .4-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1 0 9Z" />,
   save: <><path d="m8 12 2.5 2.5 5.5-5.5"/><circle cx="12" cy="12" r="9"/></>,
   download: <><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></>,
   chevron: <><path d="m7 10 5 5 5-5"/></>,

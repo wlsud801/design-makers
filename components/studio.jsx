@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { addRing, COLOR_LIMIT, CROCHET, isPaper, KNIT, makeDoc, makeId, makeSample, PAPER_BLOCK_LIMIT, resizeGrid } from '../lib/patterns';
 import { readWorkspace, writeWorkspace } from '../lib/storage';
 import { makeCanvas } from '../lib/chart';
+import { chartExchange, chartTypes } from '../lib/pattern-ai';
 import { canJoinCrochetMarks, clearCrochetJoins, makeCrochetMotif, makeCrochetTemplate, placeCrochetMotif, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
 import { COLOR_TECHNIQUES, colorGaugeField, colorTechnique, reframeColorGrid } from '../lib/color-edit';
 import { canvasBlob, downloadFile, makePdf, planPaperPages, renderChartPage, renderPaperPage } from '../lib/print';
@@ -12,6 +13,7 @@ import { ChartTools, DocumentHeading, Header, PaperPreview, PaperTools, Sidebar 
 import ChartBoard from './chart-board';
 import StudioDialog from './studio-dialog';
 import WrittenPattern from './written-pattern';
+import ApparelEditor from './apparel-editor';
 import Icon from './icon';
 
 export default function Studio() {
@@ -131,7 +133,7 @@ export default function Studio() {
     }, false);
   }
 
-  function select(id, docs = model.current.docs) {
+  function select(id, docs = model.current.docs, workspaceFields = {}) {
     if (model.current.selected !== id) {
       const active = getActive();
       if (active) previousByMode.current[isPaper(active) ? 'paper' : 'chart'] = active.id;
@@ -143,7 +145,7 @@ export default function Studio() {
       setPage(0);
     }
     setDialog(null);
-    publish({ docs, selected: id });
+    publish({ ...workspaceFields, docs, selected: id });
   }
 
   function create(type) {
@@ -225,7 +227,7 @@ export default function Studio() {
 
   function attach(sourceId, paperId, written = false) {
     const chart = getDoc(sourceId);
-    if (!chart || isPaper(chart)) return;
+    if (!chart || isPaper(chart) || chart.type === 'apparel') return;
     const blocks = written
       ? writtenPatternTextBlocks(chart, writtenPattern(chart)).map(text => ({ id: makeId(), type: 'text', text }))
       : [{ id: makeId(), type: 'chart', source: chart.id, snapshot: structuredClone(chart) }];
@@ -298,6 +300,13 @@ export default function Studio() {
     setBusy(true);
     try {
       await new Promise(resolve => setTimeout(resolve, 24));
+      if (type === 'ai') {
+        const { illustratorChart } = await import('../lib/illustrator-export');
+        const label = (actual.title || '도안').replace(/[^\p{L}\p{N} _-]/gu, '-').trim() || '도안';
+        downloadFile(new Blob([illustratorChart(actual)], { type: 'application/postscript' }), label + '.ai');
+        toast('Illustrator 벡터 파일을 만들었습니다.');
+        return;
+      }
       const paper = isPaper(actual);
       const plans = paper ? await planPaperPages(actual, docs) : null;
       const index = paper ? Math.min(page, plans.length - 1) : 0;
@@ -342,6 +351,7 @@ export default function Studio() {
   if (!workspace) return <p className="boot">{loadError ? '작업실을 열지 못했습니다. 페이지를 새로고침해 주세요.' : '작업실을 여는 중…'}</p>;
 
   const paper = isPaper(doc);
+  const apparel = doc?.type === 'apparel';
   const history = doc ? historyFor(doc.id) : null;
   const historyProps = {
     undo: () => traverse('undo'),
@@ -352,6 +362,37 @@ export default function Studio() {
   const actions = {
     create, attach, saveColor, exportFile, deleteDoc,
     newDialog: () => setDialog({ name: 'new' }),
+    patternFileDialog: type => setDialog({ name: 'pattern-file', type }),
+    getWorkspace: () => model.current,
+    loadCloud: snapshot => {
+      histories.current.clear();
+      select(snapshot.selected || snapshot.docs[0]?.id || null, snapshot.docs, { crochetLibrary: snapshot.crochetLibrary });
+      toast('서버 작업공간을 불러왔습니다.');
+    },
+    openCloudVersion: original => {
+      const next = structuredClone(original);
+      next.id = makeId();
+      next.title = (next.title || '제목 없음').slice(0, 88) + ' · 저장 버전';
+      select(next.id, [...model.current.docs, next]);
+      toast('저장 버전을 사본으로 열었습니다.');
+    },
+    applyChartProposal: (original, next) => {
+      if (getDoc(original.id) !== original) {
+        toast('도안이 변경됐습니다. 다시 미리 보기를 만들어 주세요.');
+        return;
+      }
+      change(original.id, draft => Object.assign(draft, next));
+      setSelection([]);
+      setDialog(null);
+      toast('도안에 변경을 적용했습니다.');
+    },
+    exportChartExchange: () => {
+      const active = getActive();
+      if (!chartTypes.includes(active?.type)) return;
+      const blob = new Blob([JSON.stringify(chartExchange(active), null, 2)], { type: 'application/json' });
+      downloadFile(blob, 'looproom-chart.json');
+      setDialog(null);
+    },
     importDialog: type => setDialog({ name: 'pattern-import', type }),
     colorImportDialog: () => setDialog({ name: 'color-import' }),
     saveTranslatedPaper: next => {
@@ -440,13 +481,20 @@ export default function Studio() {
   return (
     <div onKeyDown={onKeyDown}>
       <Header paper={paper} mode={mode} status={status} hasDocument={Boolean(doc)} busy={busy}
-        onManage={() => setDialog({ name: 'manage' })} onExport={() => setDialog({ name: 'export' })} />
+        onAccount={() => setDialog({ name: 'cloud' })} onManage={() => setDialog({ name: 'manage' })} onExport={apparel ? null : () => setDialog({ name: 'export' })} />
       <main className="layout">
         <Sidebar docs={workspace.docs} selected={workspace.selected} onOpen={id => select(id)} onNew={actions.newDialog} />
         {doc ? <>
-          <section className={'workspace ' + (paper ? 'paper-workspace' : 'chart-workspace')} aria-label={paper ? '페이퍼 편집기' : '도안 편집기'}>
+          <section className={'workspace ' + (apparel ? 'apparel-workspace' : paper ? 'paper-workspace' : 'chart-workspace')} aria-label={apparel ? '뜨개옷 제도 편집기' : paper ? '페이퍼 편집기' : '도안 편집기'}>
             <DocumentHeading doc={doc} inputRef={titleRef} onTitle={title => change(doc.id, draft => { draft.title = title; }, false)} />
-            {paper ? <PaperPreview key={doc.id} doc={doc} docs={workspace.docs} page={page} setPage={setPage} {...historyProps} />
+            {apparel ? <ApparelEditor key={doc.id} doc={doc} {...historyProps}
+              onChange={settings => change(doc.id, draft => { draft.apparel = settings; })}
+              onVersion={() => change(doc.id, draft => {
+                draft.apparelVersions.unshift({ id: makeId(), time: new Date().toISOString(), settings: structuredClone(draft.apparel) });
+              })}
+              onRestore={settings => change(doc.id, draft => { draft.apparel = structuredClone(settings); })}
+              onPreview={() => setDialog({ name: 'fabric-preview' })} />
+              : paper ? <PaperPreview key={doc.id} doc={doc} docs={workspace.docs} page={page} setPage={setPage} {...historyProps} />
               : <ChartBoard key={doc.id} doc={doc} tool={tool} symbol={symbol} custom={custom} motif={motif}
                 selection={selection} setTool={next => { setTool(next); if (next !== 'select') setSelection([]); }} {...historyProps}
                 knitPaint={paint} warningRows={pattern?.knittingCounts?.mismatches.map(row => row.number)} onNotice={toast}
@@ -458,9 +506,14 @@ export default function Studio() {
                 if (draft.type === 'color') draft.colorReading = value;
                 else draft.knitReading = value;
               })}
+              onCopy={doc.type === 'crochet' ? async () => {
+                const text = writtenPatternTextBlocks(doc, pattern).join('\n');
+                try { await navigator.clipboard.writeText(text); toast('뜨는 법을 복사했습니다.'); }
+                catch { toast('복사할 수 없습니다. 뜨는 법을 직접 선택해 복사하세요.'); }
+              } : undefined}
               onPaper={() => setDialog({ name: 'attach', written: true })} />}
           </section>
-          {paper ? <PaperTools doc={doc} docs={workspace.docs}
+          {apparel ? null : paper ? <PaperTools doc={doc} docs={workspace.docs}
             onAddText={() => {
               const active = getDoc(doc.id);
               if (!isPaper(active) || active.blocks.length >= PAPER_BLOCK_LIMIT) return;
@@ -510,6 +563,9 @@ export default function Studio() {
                 });
               }}
               onImport={() => doc.type === 'color' ? actions.colorImportDialog() : actions.importDialog(doc.type)}
+              onAssistant={chartTypes.includes(doc.type) ? () => setDialog({ name: 'chart-assistant' }) : undefined}
+              onPatternFile={chartTypes.includes(doc.type) ? () => actions.patternFileDialog(doc.type) : undefined}
+              onPreview={() => setDialog({ name: 'fabric-preview' })}
               onPaper={() => setDialog({ name: 'attach' })} />}
         </> : <section className="workspace empty-workspace">
           <h1>첫 도안을 만들어 보세요</h1>

@@ -470,3 +470,43 @@ dialog:has(.paper-translation) { width: min(620px, calc(100% - 26px)); }
   .paper-translation-pair { grid-template-columns: 1fr; gap: 6px; }
   .paper-translation-pair p { max-height: 90px; }
 }
+
+.written-pattern-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.assistant-form, .assistant-form fieldset { display: grid; gap: 10px; min-width: 0; }
+.assistant-form fieldset { padding: 0; margin: 0; border: 0; }
+.assistant-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 650; }
+.assistant-form :is(select, input, textarea) { min-width: 0; padding: 7px; color: var(--ink); border: 1px solid var(--line); border-radius: 7px; background: var(--white); }
+.assistant-form .assistant-checkbox { display: flex; align-items: center; }
+.assistant-form details p, .assistant-preview { font-size: 13px; }
+.assistant-preview ol { max-height: 180px; overflow-y: auto; padding-left: 24px; overflow-wrap: anywhere; }
+.assistant-error { color: var(--danger); white-space: pre-wrap; }
+
+.apparel-workspace { grid-column: span 2; }
+.apparel-editor, .apparel-controls { display: grid; gap: 14px; }
+.apparel-editor canvas { display: block; width: 100%; max-width: 920px; height: auto; margin: auto; }
+.apparel-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.apparel-controls section { border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: var(--paper); }
+.apparel-controls h2 { margin-bottom: 9px; font-size: 15px; }
+.apparel-controls select { display: block; width: 100%; margin-top: 4px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); color: var(--ink); }
+.apparel-layer, .apparel-version { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.apparel-layer details { width: 100%; }
+.apparel-layer ul { max-height: 160px; overflow: auto; }
+.apparel-layer span { flex: 1; }
+.apparel-version time { flex: 1; }
+@media (max-width: 900px) {
+  .apparel-workspace { grid-column: auto; }
+  .apparel-controls { grid-template-columns: 1fr; }
+}
+
+dialog:has(.fabric-preview) { width: min(760px, calc(100% - 26px)); }
+.fabric-preview { display: grid; gap: 10px; }
+.fabric-view { width: 100%; height: clamp(225px, 48dvh, 460px); border-radius: 8px; overflow: hidden; background: #f4f5ee; }
+.fabric-view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.fabric-controls, .fabric-angles { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.fabric-controls label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.fabric-controls select { padding: 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--white); }
+.fabric-controls input[type="range"] { max-width: 115px; accent-color: var(--green); }
+
+.shared-work { max-width: 840px; margin: 0 auto; padding: 24px 14px; }
+.shared-work h1 { margin: 0 0 14px; font-size: 22px; }
+.shared-work canvas { display: block; max-width: 100%; height: auto; margin-inline: auto; }

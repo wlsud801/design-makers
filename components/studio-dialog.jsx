@@ -1,3 +1,4 @@
+import dynamic from 'next/dynamic';
 import { TYPES, isPaper, PAPER_BLOCK_LIMIT } from '../lib/patterns';
 import { CROCHET_TEMPLATES } from '../lib/crochet-edit';
 import { Choice, Dialog } from './controls';
@@ -6,6 +7,10 @@ import ColorImportForm from './color-import-form';
 import { CustomSymbolForm, MotifNameForm } from './crochet-tools';
 import { KnitRowForm } from './knit-tools';
 import PaperTranslation from './paper-translation';
+import CloudWorkspace from './cloud-workspace';
+import { ChartAssistant, PatternFileForm } from './pattern-ai';
+
+const ThreePreview = dynamic(() => import('./three-preview'), { ssr: false, loading: () => <p>3D 화면을 여는 중…</p> });
 
 export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlockCount, close, actions }) {
   let title;
@@ -18,6 +23,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       ))}
         <Choice icon="ring" label="코바늘 템플릿" onClick={actions.templatesDialog} />
         <Choice icon="page" label="서술 도안 가져오기" onClick={() => actions.importDialog()} />
+        <Choice icon="page" label="도안 파일 가져오기" onClick={() => actions.patternFileDialog()} />
         <Choice icon="image" label="이미지·글자로 배색 도안 만들기" onClick={actions.colorImportDialog} />
       </div>;
       break;
@@ -35,6 +41,14 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       title = '모티프로 저장';
       content = <MotifNameForm onSave={actions.saveMotif} onCancel={close} />;
       break;
+    case 'pattern-file':
+      title = '도안 파일 가져오기';
+      content = <PatternFileForm initialType={state.type} onImport={actions.importChart} />;
+      break;
+    case 'chart-assistant':
+      title = '문장으로 도안 편집';
+      content = <ChartAssistant doc={doc} onApply={actions.applyChartProposal} />;
+      break;
     case 'pattern-import':
       title = '서술 도안 가져오기';
       content = <PatternImportForm initialType={state.type} onImport={actions.importChart} onCancel={close} />;
@@ -51,11 +65,19 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       title = '문서 번역';
       content = <PaperTranslation doc={doc} onSave={actions.saveTranslatedPaper} onCancel={close} />;
       break;
+    case 'fabric-preview':
+      title = doc.type === 'apparel' ? '3D 착용 미리보기' : '편물 3D 미리보기';
+      content = <ThreePreview doc={doc} />;
+      break;
+    case 'cloud':
+      title = '계정과 공유';
+      content = <CloudWorkspace doc={doc} getWorkspace={actions.getWorkspace} onLoad={actions.loadCloud} onVersion={actions.openCloudVersion} />;
+      break;
     case 'export':
       title = '파일 내보내기';
       content = <>
         {isPaper(doc) && <p className="dialog-note">이미지는 현재 페이지를, PDF는 전체 문서를 저장합니다.</p>}
-        <div className="dialog-choices">{[['png', 'PNG 이미지', 'image'], ['jpg', 'JPG 이미지', 'image'], ['pdf', 'PDF 문서', 'page']].map(([type, name, icon]) => (
+        <div className="dialog-choices">{[['png', 'PNG 이미지', 'image'], ['jpg', 'JPG 이미지', 'image'], ['pdf', 'PDF 문서', 'page'], ...(!isPaper(doc) ? [['ai', 'Illustrator 벡터 (.ai)', 'page']] : [])].map(([type, name, icon]) => (
           <Choice key={type} icon={icon} label={name} tail="download" onClick={() => actions.exportFile(type)} />
         ))}</div>
       </>;
@@ -96,7 +118,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
     }
     case 'insert': {
       title = '페이퍼에 넣을 도안 선택';
-      const charts = docs.filter(item => !isPaper(item));
+      const charts = docs.filter(item => !isPaper(item) && item.type !== 'apparel');
       content = charts.length ? <div className="dialog-choices">{charts.map(chart => (
         <Choice key={chart.id} icon={TYPES[chart.type].icon} label={chart.title || '제목 없음'} onClick={() => actions.attach(chart.id, doc.id)} />
       ))}</div> : <>
@@ -109,6 +131,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       title = '작업 관리';
       content = <div className="dialog-choices">
         <Choice icon="copy" label="작업 복제" onClick={actions.duplicate} />
+        {['crochet', 'knit'].includes(doc.type) && <Choice icon="download" label="도안 JSON 저장" onClick={actions.exportChartExchange} />}
         <Choice icon="trash" label="작업 삭제" danger onClick={actions.confirmDelete} />
       </div>;
       break;

@@ -1,6 +1,6 @@
 import Icon from './icon';
 
-export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper }) {
+export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper, onCopy }) {
   const color = doc.type === 'color';
   const knittingCounts = pattern.knittingCounts;
   const mismatchCount = knittingCounts?.mismatches.length;
@@ -17,9 +17,14 @@ export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper 
             </select>
           </label>}
         </div>
-        <button type="button" className="soft-button" disabled={!pattern.rows.length} onClick={onPaper}>
-          <Icon name="page" size={17} />{color ? '배색 순서를 페이퍼에 넣기' : '뜨는 법을 페이퍼에 넣기'}
-        </button>
+        <div className="written-pattern-actions">
+          {onCopy && <button type="button" className="soft-button" disabled={!pattern.rows.length} onClick={onCopy}>
+            <Icon name="copy" size={17} />뜨는 법 복사
+          </button>}
+          <button type="button" className="soft-button" disabled={!pattern.rows.length} onClick={onPaper}>
+            <Icon name="page" size={17} />{color ? '배색 순서를 페이퍼에 넣기' : '뜨는 법을 페이퍼에 넣기'}
+          </button>
+        </div>
       </div>
       {knittingCounts && pattern.rows.length > 0 && <details className="knit-counts" open={mismatchCount > 0 ? true : undefined}>
         <summary>코 수 확인 <span>{mismatchCount ? '불일치 ' + mismatchCount + '단' : knittingCounts.comparisons ? '불일치 없음' : '비교할 단 없음'}</span></summary>

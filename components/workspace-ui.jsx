@@ -10,7 +10,7 @@ import { CrochetTools } from './crochet-tools';
 import { KnitColors } from './knit-tools';
 import { ColorBorderSettings, ColorPalette, ColorTechniqueSettings } from './color-tools';
 
-export function Header({ paper, mode, status, onManage, onExport, busy, hasDocument }) {
+export function Header({ paper, mode, status, onAccount, onManage, onExport, busy, hasDocument }) {
   return (
     <header className="topbar">
       <button type="button" className="brand" aria-label="뜨개 작업실, 도안 편집기" onClick={() => mode(false)}>
@@ -24,11 +24,12 @@ export function Header({ paper, mode, status, onManage, onExport, busy, hasDocum
         <span id="save-status" role="status" className={'save-status' + (status === '저장 실패' ? ' save-error' : '')}>
           <Icon name="save" size={15} /><span>{status}</span>
         </span>
+        <IconButton label="계정과 공유" icon="cloud" onClick={onAccount} />
         {hasDocument && <>
           <IconButton label="작업 관리" icon="more" onClick={onManage} />
-          <button type="button" className="primary-button export-button" disabled={busy} onClick={onExport}>
+          {onExport && <button type="button" className="primary-button export-button" disabled={busy} onClick={onExport}>
             <Icon name="download" size={17} /><span>{busy ? '내보내는 중…' : '내보내기'}</span>
-          </button>
+          </button>}
         </>}
       </div>
     </header>
@@ -46,7 +47,7 @@ function Thumbnail({ doc }) {
   }, [doc]);
   return (
     <span className={'thumbnail thumbnail-' + doc.type}>
-      {isPaper(doc) ? <Icon name="page" size={20} /> : <canvas ref={canvas} width={72} height={72} aria-hidden="true" />}
+      {isPaper(doc) || doc.type === 'apparel' ? <Icon name={TYPES[doc.type].icon} size={20} /> : <canvas ref={canvas} width={72} height={72} aria-hidden="true" />}
     </span>
   );
 }
@@ -151,7 +152,7 @@ function ColorGaugeSettings({ doc, onGauge }) {
   );
 }
 
-export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame }) {
+export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame, onAssistant, onPatternFile, onPreview }) {
   const frame = doc.type === 'color' ? colorFrame(doc) : null;
   const filet = doc.type === 'color' && colorTechnique(doc) === 'filet';
   const frameKey = frame && [frame.width, frame.height, ...Object.values(frame.border)].join(':');
@@ -230,6 +231,15 @@ export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, o
         <ColorGaugeSettings key={colorGaugeField(doc)} doc={doc} onGauge={onGauge} />
       </>}
       <div className="inspector-end">
+        <button type="button" className="soft-button full" onClick={onPreview}>
+          <Icon name="knit" size={17} />편물 3D 미리보기
+        </button>
+        {onPatternFile && <button type="button" className="soft-button full" onClick={onPatternFile}>
+          <Icon name="page" size={17} />도안 파일 가져오기
+        </button>}
+        {onAssistant && <button type="button" className="soft-button full" onClick={onAssistant}>
+          <Icon name="pencil" size={17} />문장으로 도안 편집
+        </button>}
         {crochetEditing && <button className="soft-button full" type="button" onClick={crochetEditing.openTemplates}>
           <Icon name="ring" size={17} />코바늘 템플릿<span className="button-tail"><Icon name="right" size={15} /></span>
         </button>}
