@@ -1,16 +1,32 @@
-import { CROCHET, KNIT, TYPES, addCrochetRound, knitSpan, makeDoc } from './patterns.js';
-import { knitRowWidth, knitWrongSide } from './knit-edit.js';
+import { CROCHET, KNIT, TYPES, addCrochetRound, knitSpan, makeDoc } from './patterns.ts';
+import { knitRowWidth, knitWrongSide } from './knit-edit.ts';
+import type { Cells, CrochetDoc, KnitDoc, ReadingMode } from './types.ts';
+
+export type PatternChartType = 'knit' | 'crochet';
+type Vocabulary = [string, string | null][];
+interface RowHeader {
+  first: number;
+  last: number;
+  text: string;
+  mode?: ReadingMode | null;
+  side?: string | null;
+  continued?: boolean;
+}
+interface ImportRow { number: number; symbols: (string | null)[]; side?: string | null; line: number; mode: ReadingMode }
+export interface ImportError { message: string; line?: number }
+export type KnitRowResult = { cells: Cells; error?: undefined } | { error: string; cells?: undefined };
 
 const MAX_ROWS = 80;
 const MAX_SYMBOLS = 80;
 export const PATTERN_IMPORT_LIMIT = 30000;
 
-function vocabulary(names, aliases) {
-  return [...Object.entries(names).map(([symbol, name]) => [name, symbol]), ...Object.entries(aliases)]
+function vocabulary(names: Record<string, string>, aliases: Record<string, string | null>): Vocabulary {
+  const entries: Vocabulary = [...Object.entries(names).map(([symbol, name]): [string, string] => [name, symbol]), ...Object.entries(aliases)];
+  return entries
     .sort(([a], [b]) => b.length - a.length);
 }
 
-const VOCABULARY = {
+const VOCABULARY: Record<PatternChartType, Vocabulary> = {
   knit: vocabulary(KNIT, {
     k: 'knit', knit: 'knit', p: 'purl', purl: 'purl', yo: 'yarn', k2tog: 'k2tog', ssk: 'ssk',
     '안뜨기로 2코 모아뜨기': 'p2tog', p2tog: 'p2tog',
@@ -30,12 +46,12 @@ const SEPARATORS = /^[\s,;·]+/u;
 const COUNT = /^(\d+)(?:\s*(?:코|칸|회|번))?/u;
 const REPEAT = /^(?:[x×]\s*)?(\d+)(?:\s*(?:회|번))?(?:\s*반복)?/iu;
 
-export function parseSymbols(text, type) {
+export function parseSymbols(text: string, type: PatternChartType) {
   let at = 0;
   const input = text.toLowerCase().replace(/[.。]\s*$/u, '');
   const skip = () => { at += input.slice(at).match(SEPARATORS)?.[0].length || 0; };
   const skipSpace = () => { at += input.slice(at).match(/^\s+/u)?.[0].length || 0; };
-  const readCount = pattern => {
+  const readCount = (pattern: RegExp) => {
     const found = input.slice(at).match(pattern);
     if (!found) return null;
     at += found[0].length;
@@ -44,16 +60,16 @@ export function parseSymbols(text, type) {
     return amount;
   };
 
-  function sequence(closing, depth) {
+  function sequence(closing: string, depth: number) {
     if (depth > 5) throw new Error('반복을 5단계 이하로 줄여 주세요.');
-    const symbols = [];
+    const symbols: (string | null)[] = [];
     while (at < input.length) {
       skip();
       if (at === input.length || input[at] === closing) break;
       const opener = input[at];
       const paired = opener === '[' ? ']' : opener === '(' ? ')' : opener === '*' ? '*' : '';
-      let unit;
-      let amount;
+      let unit: (string | null)[];
+      let amount: number | null;
       if (paired) {
         at++;
         unit = sequence(paired, depth + 1);
@@ -92,7 +108,7 @@ export function parseSymbols(text, type) {
   return symbols;
 }
 
-function rowHeader(text) {
+function rowHeader(text: string): RowHeader | null {
   const korean = text.match(KOREAN_ROW);
   if (korean) return {
     mode: korean[1] === '원형' ? 'round' : korean[1] === '평면' ? 'flat' : null,
@@ -108,18 +124,18 @@ function rowHeader(text) {
   };
 }
 
-function knitRowCells(symbols, width, number, mode) {
-  const inverse = { knit: 'purl', purl: 'knit', p2tog: 'k2tog', ssp: 'ssk' };
+function knitRowCells(symbols: (string | null)[], width: number, number: number, mode: ReadingMode | undefined) {
+  const inverse: Record<string, string> = { knit: 'purl', purl: 'knit', p2tog: 'k2tog', ssp: 'ssk' };
   const wrongSide = knitWrongSide(mode, number);
   const required = knitRowWidth(symbols);
   if (required > width) throw new Error('이 단에는 ' + required + '칸이 필요합니다. 격자 너비 ' + width + '칸에 맞게 지시를 조정하세요.');
   let offset = 0;
-  const cells = {};
+  const cells: Cells = {};
   for (const stitch of symbols) {
-    const symbol = wrongSide ? inverse[stitch] ?? stitch : stitch;
+    const symbol = wrongSide ? inverse[stitch as string] ?? stitch : stitch;
     const span = knitSpan(symbol);
     if (symbol) {
-      if (!Object.hasOwn(KNIT, symbol) || (wrongSide && ['k2tog', 'ssk'].includes(stitch))) {
+      if (!Object.hasOwn(KNIT, symbol) || (wrongSide && ['k2tog', 'ssk'].includes(stitch as string))) {
         throw new Error('이 단의 모아뜨기를 현재 차트 기호로 표현할 수 없습니다. 안면 기호와 읽는 방식을 확인하세요.');
       }
       const x = wrongSide ? offset : width - offset - span;
@@ -130,7 +146,7 @@ function knitRowCells(symbols, width, number, mode) {
   return cells;
 }
 
-export function applyKnitRow(doc, number, text) {
+export function applyKnitRow(doc: Pick<KnitDoc, 'width' | 'height' | 'cells' | 'knitReading'>, number: number, text: string): KnitRowResult {
   if (!Number.isInteger(number) || number < 1 || number > doc.height) return { error: '편집할 단 번호를 확인하세요.' };
   try {
     const symbols = parseSymbols(text.normalize('NFKC').replace(/[ \t]+/g, ' ').trim(), 'knit');
@@ -141,15 +157,15 @@ export function applyKnitRow(doc, number, text) {
     for (const [x, stitch] of Object.entries(row)) cells[start + Number(x)] = stitch;
     return { cells };
   } catch (error) {
-    return { error: error.message };
+    return { error: (error as Error).message };
   }
 }
 
-function placeKnit(rows, doc, mode) {
+function placeKnit(rows: ImportRow[], doc: KnitDoc, mode: ReadingMode) {
   const width = Math.max(2, ...rows.map(row => knitRowWidth(row.symbols)));
   const height = Math.max(2, ...rows.map(row => row.number));
-  const errors = [];
-  const cells = {};
+  const errors: ImportError[] = [];
+  const cells: Cells = {};
   for (const row of rows) {
     const wrongSide = knitWrongSide(mode, row.number);
     if (row.side && row.side !== (wrongSide ? '안면' : '겉면')) {
@@ -160,7 +176,7 @@ function placeKnit(rows, doc, mode) {
       const placed = knitRowCells(row.symbols, Math.min(width, MAX_SYMBOLS), row.number, mode);
       for (const [x, symbol] of Object.entries(placed)) cells[(height - row.number) * width + Number(x)] = symbol;
     } catch (error) {
-      errors.push({ line: row.line, message: error.message });
+      errors.push({ line: row.line, message: (error as Error).message });
     }
   }
   if (errors.length) return errors;
@@ -168,7 +184,7 @@ function placeKnit(rows, doc, mode) {
   return [];
 }
 
-function placeCrochet(rows, doc) {
+function placeCrochet(rows: ImportRow[], doc: CrochetDoc) {
   const flat = rows.filter(row => row.mode === 'flat');
   const round = rows.filter(row => row.mode === 'round');
   let radius = 0;
@@ -177,12 +193,12 @@ function placeCrochet(rows, doc) {
     return radius;
   });
   const roundSpace = round.length ? Math.ceil(radius * 2 + 3) : 0;
-  const flatSpan = flat.length ? flat.at(-1).number - flat[0].number : 0;
+  const flatSpan = flat.length ? flat.at(-1)!.number - flat[0].number : 0;
   const flatSpace = flat.length ? flatSpan + 3 : 0;
   doc.width = Math.max(18, roundSpace, ...flat.map(row => row.symbols.length + 3));
   doc.height = Math.max(18, roundSpace + flatSpace);
   if (round.length && flat.length) doc.roundCenterY = (doc.height - flatSpace) / 2;
-  for (const [index, row] of round.entries()) addCrochetRound(doc, row.symbols, radii[index], row.number);
+  for (const [index, row] of round.entries()) addCrochetRound(doc, row.symbols as string[], radii[index], row.number);
   if (flat.length) {
     doc.flatRowNumbers = {};
     for (const row of flat) {
@@ -191,18 +207,18 @@ function placeCrochet(rows, doc) {
       doc.flatRowNumbers[Math.floor(y * 2)] = row.number;
       for (const [index, symbol] of row.symbols.entries()) {
         const x = left + (row.number % 2 === 0 ? index : row.symbols.length - 1 - index);
-        doc.marks.push({ x, y, symbol, angle: 0 });
+        doc.marks.push({ x, y, symbol: symbol as string, angle: 0 });
       }
     }
   }
 }
 
-export function importWrittenPattern(text, { type, mode = 'auto' }) {
+export function importWrittenPattern(text: string, { type, mode = 'auto' }: { type: PatternChartType; mode?: 'auto' | ReadingMode }): { doc?: KnitDoc | CrochetDoc; errors: ImportError[] } {
   if (!Object.hasOwn(VOCABULARY, type)) throw new TypeError('Unsupported chart type');
   if (text.length > PATTERN_IMPORT_LIMIT) return { errors: [{ message: '한 번에 30,000자까지 가져올 수 있습니다.' }] };
-  let title;
-  let hint;
-  const lines = [];
+  let title: string | undefined;
+  let hint: ReadingMode | undefined;
+  const lines: { line: number; text: string; header: RowHeader | null }[] = [];
   for (const [index, input] of text.split(/\r?\n/).entries()) {
     const value = input.normalize('NFKC').replace(/[ \t]+/g, ' ').trim();
     if (!value || value.startsWith('#')) continue;
@@ -222,14 +238,15 @@ export function importWrittenPattern(text, { type, mode = 'auto' }) {
   const numbered = lines.some(line => line.header);
   const defaultMode = mode !== 'auto' ? mode
     : hint ?? (lines.some(line => line.header?.mode === 'round') && !lines.some(line => line.header?.mode === 'flat') ? 'round' : 'flat');
-  const rows = new Map();
-  const errors = [];
+  const rows = new Map<string, ImportRow>();
+  const errors: ImportError[] = [];
   for (const [index, { line, text: value, header }] of lines.entries()) {
     if (numbered && !header) {
       errors.push({ line, message: '‘1단: 겉뜨기 2코’처럼 줄 앞에 단 번호를 적어 주세요.' });
       continue;
     }
-    const { first, last, side, continued, text: body, mode: statedMode } = header || { first: index + 1, last: index + 1, text: value };
+    const row: RowHeader = header || { first: index + 1, last: index + 1, text: value };
+    const { first, last, side, continued, text: body, mode: statedMode } = row;
     const rowMode = statedMode || defaultMode;
     if (first < 1 || first > last || last > MAX_ROWS) {
       errors.push({ line, message: '단 번호는 1~80 사이에서 작은 번호부터 적어 주세요.' });
@@ -253,16 +270,16 @@ export function importWrittenPattern(text, { type, mode = 'auto' }) {
         }
       }
     } catch (error) {
-      errors.push({ line, message: error.message });
+      errors.push({ line, message: (error as Error).message });
     }
   }
   if (errors.length) return { errors };
   const ordered = [...rows.values()].sort((a, b) => a.number - b.number);
   if (!ordered.some(row => row.symbols.some(Boolean))) return { errors: [{ message: '차트에 넣을 뜨개 기호가 없습니다.' }] };
   const doc = makeDoc(type, (title || '가져온 ' + TYPES[type].document).slice(0, 100));
-  if (type === 'crochet') placeCrochet(ordered, doc);
+  if (type === 'crochet') placeCrochet(ordered, doc as CrochetDoc);
   else {
-    const placementErrors = placeKnit(ordered, doc, defaultMode);
+    const placementErrors = placeKnit(ordered, doc as KnitDoc, defaultMode);
     if (placementErrors.length) return { errors: placementErrors };
   }
   return { doc, errors: [] };

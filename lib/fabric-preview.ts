@@ -1,18 +1,23 @@
 import * as THREE from 'three';
-import { crochetGeometry, knitSpan } from './patterns.js';
-import { crochetRows } from './crochet-edit.js';
-import { cellAspectRatio } from './color-gauge.js';
-import { draftGarment } from './apparel.js';
+import { crochetGeometry, knitSpan } from './patterns.ts';
+import { crochetRows } from './crochet-edit.ts';
+import { cellAspectRatio } from './color-gauge.ts';
+import { draftGarment } from './apparel.ts';
+import type { ApparelDoc, ChartDoc } from './types.ts';
 
-const yarnStyle = {
+export type YarnName = 'wool' | 'cotton' | 'linen';
+export interface BodySize { chest: number; height: number; shoulder: number }
+
+const yarnStyle: Record<YarnName, { width: number; roughness: number }> = {
   wool: { width: 1.8, roughness: 0.92 },
   cotton: { width: 1.25, roughness: 0.72 },
   linen: { width: 0.95, roughness: 0.86 },
 };
-export const yarnNames = { wool: '울', cotton: '면', linen: '리넨' };
+export const yarnNames: Record<YarnName, string> = { wool: '울', cotton: '면', linen: '리넨' };
 
-function stitchTexture(doc, yarn, hex) {
+function stitchTexture(doc: ChartDoc | null, yarn: YarnName, hex: string) {
   const crochet = doc?.type === 'crochet';
+  const grid = doc && doc.type !== 'crochet' ? doc : null;
   const { width, height } = crochet ? crochetGeometry(doc) : doc || { width: 32, height: 28 };
   const cols = Math.max(2, Math.min(100, width));
   const rows = Math.max(2, Math.min(100, height));
@@ -21,15 +26,15 @@ function stitchTexture(doc, yarn, hex) {
   const canvas = document.createElement('canvas');
   canvas.width = cols * cellWidth;
   canvas.height = rows * cellHeight;
-  const ctx = canvas.getContext('2d');
-  const colors = new Map(doc?.palette?.map(item => [item.id, item.hex]));
+  const ctx = canvas.getContext('2d')!;
+  const colors = new Map(grid?.palette.map(item => [item.id, item.hex]));
   const marks = crochet ? crochetRows(doc).filter(row => !doc.crochetLayers?.[row.id]?.hidden)
     .flatMap(row => row.entries.map(entry => entry.mark)) : [];
   const stitchMap = new Map(marks.map(mark => [Math.floor(mark.y * rows / height) * cols + Math.floor(mark.x * cols / width), mark.symbol]));
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const index = Math.floor(y * height / rows) * width + Math.floor(x * width / cols);
-      const shade = colors.get(doc?.type === 'color' ? doc.cells[index] : doc?.knitColors?.[index]) || hex;
+      const shade = colors.get((grid?.type === 'color' ? grid.cells[index] : grid?.knitColors?.[index]) as string) || hex;
       const symbol = crochet ? stitchMap.get(y * cols + x) : doc?.type === 'knit' ? doc.cells[index] : undefined;
       const x0 = x * cellWidth;
       const y0 = y * cellHeight;
@@ -45,16 +50,16 @@ function stitchTexture(doc, yarn, hex) {
         ctx.restore();
         continue;
       }
-      for (const [offset, color] of [[0, '#1c302959'], [1.5, '#ffffff60']]) {
+      for (const [offset, color] of [[0, '#1c302959'], [1.5, '#ffffff60']] as const) {
         ctx.strokeStyle = color;
         ctx.beginPath();
-        if (doc?.colorTechnique === 'filet' && !doc.cells[index]) {
+        if (grid?.type === 'color' && grid.colorTechnique === 'filet' && !grid.cells[index]) {
           ctx.moveTo(1, 1 + offset); ctx.lineTo(13, 1 + offset); ctx.lineTo(13, 13);
         } else if (symbol === 'purl') {
           ctx.moveTo(2, 7 + offset); ctx.bezierCurveTo(6, 3 + offset, 8, 3 + offset, 12, 7 + offset);
         } else if (symbol === 'yarn' || symbol === 'chain' || symbol === 'slip') {
           ctx.ellipse(7, 7 + offset / 2, 4, symbol === 'chain' ? 2 : 3.4, 0, 0, Math.PI * 2);
-        } else if (doc?.colorTechnique === 'tapestry' || crochet || knitSpan(symbol) > 1) {
+        } else if ((grid?.type === 'color' && grid.colorTechnique === 'tapestry') || crochet || knitSpan(symbol) > 1) {
           ctx.moveTo(3, 2 + offset); ctx.quadraticCurveTo(11, 5 + offset, 3, 12 + offset);
           ctx.moveTo(11, 2 + offset); ctx.quadraticCurveTo(3, 5 + offset, 11, 12 + offset);
         } else {
@@ -72,12 +77,12 @@ function stitchTexture(doc, yarn, hex) {
   return texture;
 }
 
-export function makeFabric(doc, { yarn, hex, round }) {
+export function makeFabric(doc: ChartDoc, { yarn, hex, round }: { yarn: YarnName; hex: string; round?: boolean }) {
   const { width, height } = doc.type === 'crochet' ? crochetGeometry(doc) : doc;
   const ratio = Math.max(0.38, Math.min(3, width * cellAspectRatio(doc) / height));
   const tall = ratio > 1.4 ? 2.3 / ratio : 2;
   const wide = tall * ratio;
-  let geometry;
+  let geometry: THREE.BufferGeometry;
   if (round) geometry = new THREE.CylinderGeometry(wide / Math.PI, wide / Math.PI, tall, 64, 1, true);
   else {
     geometry = new THREE.PlaneGeometry(wide, tall, 40, 32);
@@ -92,13 +97,13 @@ export function makeFabric(doc, { yarn, hex, round }) {
   return new THREE.Mesh(geometry, material);
 }
 
-function mannequin(group, body) {
+function mannequin(group: THREE.Group, body: BodySize) {
   const tone = new THREE.MeshStandardMaterial({ color: '#c5b7a4', roughness: 0.93 });
   const sphere = new THREE.SphereGeometry(1, 28, 18);
   const torsoRadius = body.chest / 100 * 0.29;
   const y = body.height / 170;
   const shoulder = body.shoulder / 100;
-  const part = (x, py, z, sx, sy, sz, tilt = 0) => {
+  const part = (x: number, py: number, z: number, sx: number, sy: number, sz: number, tilt = 0) => {
     const mesh = new THREE.Mesh(sphere, tone);
     mesh.position.set(x, py * y, z);
     mesh.scale.set(sx, sy * y, sz);
@@ -116,7 +121,7 @@ function mannequin(group, body) {
   }
 }
 
-export function makeGarment(doc, body, yarn) {
+export function makeGarment(doc: ApparelDoc, body: BodySize, yarn: YarnName) {
   const group = new THREE.Group();
   const settings = doc.apparel;
   const pieces = draftGarment(settings);
@@ -142,7 +147,7 @@ export function makeGarment(doc, body, yarn) {
     }
     const face = piece.id === 'front' ? 1 : -1;
     // Build shallow horizontal bands between outline intersections to curve the fabric over the torso.
-    const vertices = [], uv = [], indices = [];
+    const vertices: number[] = [], uv: number[] = [], indices: number[] = [];
     const depth = Math.max(0.15, body.chest / 640 + 0.02);
     const rowCount = piece.bands.length;
     for (let row = 0; row < rowCount; row++) {
@@ -172,7 +177,7 @@ export function makeGarment(doc, body, yarn) {
       geometry.computeVertexNormals();
       group.add(new THREE.Mesh(geometry, material));
     } else {
-      material.map.dispose();
+      material.map!.dispose();
       material.dispose();
     }
   }

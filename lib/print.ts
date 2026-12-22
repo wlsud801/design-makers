@@ -1,31 +1,40 @@
-import { TYPES, INK } from './patterns';
-import { FONT, makeCanvas, drawChart, symbolInk, activeLegend } from './chart';
-import { cellAspectRatio } from './color-gauge';
-import { COLOR_TECHNIQUES, colorTechnique } from './color-edit';
+import { TYPES, INK } from './patterns.ts';
+import { FONT, makeCanvas, drawChart, symbolInk, activeLegend } from './chart.ts';
+import { cellAspectRatio } from './color-gauge.ts';
+import { COLOR_TECHNIQUES, colorTechnique } from './color-edit.ts';
+import type { ChartSource } from './chart.ts';
+import type { ChartBlock, ChartDoc, Doc, PaperDoc } from './types.ts';
+
+interface TextJob { type: 'text'; lines: string[] }
+interface ChartJob { type: 'chart'; chart: ChartDoc; chartSize: number; height: number }
+interface ImageJob { type: 'image'; image: HTMLImageElement; width: number; height: number }
+type PageJob = TextJob | ChartJob | ImageJob;
+export type PaperPlan = (PageJob & { y: number })[][];
+type PdfPart = string | Uint8Array<ArrayBuffer>;
 
 const PAGE_W = 794;
 const PAGE_H = 1123;
 const PAGE_MARGIN = 58;
 const PAGE_CONTENT = PAGE_W - PAGE_MARGIN * 2;
-const photoCache = new Map();
+const photoCache = new Map<string, Promise<HTMLImageElement | null>>();
 
-function loadPhoto(src) {
+function loadPhoto(src: string) {
   if (!photoCache.has(src)) {
-    photoCache.set(src, new Promise(resolve => {
+    photoCache.set(src, new Promise<HTMLImageElement | null>(resolve => {
       const image = new Image();
       image.onload = () => resolve(image);
       image.onerror = () => resolve(null);
       image.src = src;
     }));
-    if (photoCache.size > 15) photoCache.delete(photoCache.keys().next().value);
+    if (photoCache.size > 15) photoCache.delete(photoCache.keys().next().value!);
   }
-  return photoCache.get(src);
+  return photoCache.get(src)!;
 }
 
-function wrappedLines(ctx, text, width) {
+function wrappedLines(ctx: CanvasRenderingContext2D, text: string, width: number) {
   return text.split('\n').flatMap(paragraph => {
     if (!paragraph) return [''];
-    const lines = [];
+    const lines: string[] = [];
     let line = '';
     for (const word of paragraph.split(/(\s+)/)) {
       if (ctx.measureText(line + word).width <= width) { line += word; continue; }
@@ -42,18 +51,18 @@ function wrappedLines(ctx, text, width) {
   });
 }
 
-function clippedText(ctx, text, width) {
+function clippedText(ctx: CanvasRenderingContext2D, text: string, width: number) {
   if (ctx.measureText(text).width <= width) return text;
   const letters = [...text];
   while (letters.length && ctx.measureText(letters.join('') + '…').width > width) letters.pop();
   return letters.join('') + '…';
 }
 
-function legendHeight(doc) {
+function legendHeight(doc: ChartSource) {
   return Math.ceil(activeLegend(doc).length / 3) * 28;
 }
 
-function drawLegend(ctx, doc, y) {
+function drawLegend(ctx: CanvasRenderingContext2D, doc: ChartSource, y: number) {
   const items = activeLegend(doc);
   ctx.font = '500 14px ' + FONT;
   for (const [index, item] of items.entries()) {
@@ -70,7 +79,7 @@ function drawLegend(ctx, doc, y) {
   }
 }
 
-function pageHeader(ctx, doc, index) {
+function pageHeader(ctx: CanvasRenderingContext2D, doc: ChartDoc | PaperDoc, index: number) {
   const caption = TYPES[doc.type].document + (doc.type === 'color' ? ' · ' + COLOR_TECHNIQUES[colorTechnique(doc)].name : '');
   ctx.fillStyle = '#466c5b';
   ctx.font = '650 14px ' + FONT;
@@ -82,7 +91,7 @@ function pageHeader(ctx, doc, index) {
   ctx.fillRect(PAGE_MARGIN, 144, PAGE_CONTENT, 1.5);
 }
 
-function pageFooter(ctx, index, total) {
+function pageFooter(ctx: CanvasRenderingContext2D, index: number, total: number) {
   ctx.fillStyle = '#dce3d9';
   ctx.fillRect(PAGE_MARGIN, 1054, PAGE_CONTENT, 1);
   ctx.font = '500 13px ' + FONT;
@@ -92,7 +101,7 @@ function pageFooter(ctx, index, total) {
   ctx.textAlign = 'left';
 }
 
-function renderChartPage(doc, density) {
+function renderChartPage(doc: ChartDoc, density?: number) {
   const { canvas, ctx } = makeCanvas(PAGE_W, PAGE_H, density);
   pageHeader(ctx, doc, 0);
   const legendY = 1025 - legendHeight(doc);
@@ -102,12 +111,12 @@ function renderChartPage(doc, density) {
   return canvas;
 }
 
-function resolveBlockChart(block, docs) {
-  return docs.find(doc => doc.id === block.source) || block.snapshot;
+function resolveBlockChart(block: ChartBlock, docs: Doc[]) {
+  return (docs.find(doc => doc.id === block.source) || block.snapshot) as ChartDoc;
 }
 
-async function planPaperPages(doc, docs) {
-  const jobs = [];
+async function planPaperPages(doc: PaperDoc, docs: Doc[]) {
+  const jobs: PageJob[] = [];
   const measure = makeCanvas(1, 1).ctx;
   measure.font = '400 18px ' + FONT;
   for (const block of doc.blocks) {
@@ -127,10 +136,10 @@ async function planPaperPages(doc, docs) {
       jobs.push({ type: 'image', image, width: image.width * ratio, height: image.height * ratio });
     }
   }
-  const plans = [[]];
+  const plans: PaperPlan = [[]];
   let y = 180;
   const nextPage = () => { plans.push([]); y = 180; };
-  const add = item => plans[plans.length - 1].push({ ...item, y });
+  const add = (item: PageJob) => plans[plans.length - 1].push({ ...item, y });
   for (const job of jobs) {
     if (job.type === 'text') {
       let index = 0;
@@ -152,7 +161,7 @@ async function planPaperPages(doc, docs) {
   return plans;
 }
 
-function renderPaperPage(doc, plans, index, density = 1) {
+function renderPaperPage(doc: PaperDoc, plans: PaperPlan, index: number, density = 1) {
   const { canvas, ctx } = makeCanvas(PAGE_W, PAGE_H, density);
   pageHeader(ctx, doc, index);
   for (const item of plans[index]) {
@@ -175,25 +184,25 @@ function renderPaperPage(doc, plans, index, density = 1) {
   return canvas;
 }
 
-function canvasBlob(canvas, type, quality) {
-  return new Promise((resolve, reject) => {
+function canvasBlob(canvas: HTMLCanvasElement, type: string, quality?: number) {
+  return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('이미지를 만들 수 없습니다.')), type, quality);
   });
 }
 
 // Each page is a high-resolution image. The PDF uses ordinary image XObjects
 // so the exported pages preserve the same Korean typography and charts.
-async function makePdf(pageCount, renderPage) {
-  const parts = [];
+async function makePdf(pageCount: number, renderPage: (index: number) => HTMLCanvasElement) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
   const offsets = [0];
   const encoder = new TextEncoder();
   let offset = 0;
-  const push = payload => {
+  const push = (payload: PdfPart) => {
     const bytes = typeof payload === 'string' ? encoder.encode(payload) : payload;
     parts.push(bytes);
     offset += bytes.byteLength;
   };
-  const object = (number, ...content) => {
+  const object = (number: number, ...content: PdfPart[]) => {
     offsets[number] = offset;
     push(number + ' 0 obj\n');
     content.forEach(push);
@@ -221,7 +230,7 @@ async function makePdf(pageCount, renderPage) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-function downloadFile(blob, filename) {
+function downloadFile(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

@@ -1,9 +1,11 @@
+import type { Workspace } from './types.ts';
+
 const STORAGE_KEY = 'looproom-projects-v1';
-let database = null;
-let pendingSave = Promise.resolve();
+let database: IDBDatabase | null = null;
+let pendingSave: Promise<void> = Promise.resolve();
 
 function openDatabase() {
-  return new Promise((resolve, reject) => {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(STORAGE_KEY, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('workspace');
     request.onsuccess = () => resolve(request.result);
@@ -12,32 +14,34 @@ function openDatabase() {
   });
 }
 
-async function readWorkspace() {
+async function readWorkspace(): Promise<Workspace | null | undefined> {
   try {
-    database = await openDatabase();
-    return await new Promise((resolve, reject) => {
-      const request = database.transaction('workspace').objectStore('workspace').get('current');
+    const opened = await openDatabase();
+    database = opened;
+    return await new Promise<Workspace | undefined>((resolve, reject) => {
+      const request = opened.transaction('workspace').objectStore('workspace').get('current');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
   } catch {
     database = null;
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)); }
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) as string); }
     catch { return null; }
   }
 }
 
-function writeWorkspace(data) {
+function writeWorkspace(data: Workspace) {
   const snapshot = structuredClone(data);
-  const save = () => {
-    if (!database) {
+  const save = (): void | Promise<void> => {
+    const opened = database;
+    if (!opened) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
       return;
     }
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction('workspace', 'readwrite');
+    return new Promise<void>((resolve, reject) => {
+      const transaction = opened.transaction('workspace', 'readwrite');
       transaction.objectStore('workspace').put(snapshot, 'current');
-      transaction.oncomplete = resolve;
+      transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
       transaction.onerror = () => reject(transaction.error);
     });

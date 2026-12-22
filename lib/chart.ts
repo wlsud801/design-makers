@@ -1,11 +1,44 @@
-import { INK, KNIT, CROCHET, crochetGeometry, knitSpan } from './patterns.js';
-import { cellAspectRatio } from './color-gauge.js';
-import { colorFrame } from './color-edit.js';
-import { crochetJoins, crochetRows } from './crochet-edit.js';
+import { INK, KNIT, CROCHET, crochetGeometry, knitSpan } from './patterns.ts';
+import { cellAspectRatio } from './color-gauge.ts';
+import { colorFrame } from './color-edit.ts';
+import { crochetJoins, crochetRows } from './crochet-edit.ts';
+import type { CrochetRow } from './crochet-edit.ts';
+import type { Box, ChartDoc, ColorGrid, CrochetDoc, CrochetMark, CrochetMotif, CustomSymbol } from './types.ts';
+
+export type ChartSource = ChartDoc | ColorGrid;
+export interface ChartHover {
+  x: number;
+  y: number;
+  symbol?: string | null;
+  custom?: CustomSymbol;
+  motif?: CrochetMotif | null;
+  span?: number;
+  invalid?: boolean | null;
+}
+export interface ChartFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  stepX: number;
+  stepY: number;
+  margin: number;
+  gutter: number;
+}
+export interface DrawOptions {
+  axes?: boolean;
+  hover?: ChartHover | null;
+  mini?: boolean;
+  guides?: boolean;
+  selection?: number[];
+  warningRows?: number[];
+}
+export interface LegendItem { name: string; hex?: string; symbol?: string; custom?: CustomSymbol }
+type PreviewMark = Pick<CrochetMark, 'x' | 'y' | 'custom'> & { symbol?: string | null; angle?: number };
 
 const FONT = '"Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
 
-function symbolInk(ctx, symbol, x, y, size, angle = 0, custom, { ink = INK, span = 1 } = {}) {
+function symbolInk(ctx: CanvasRenderingContext2D, symbol: string | null | undefined, x: number, y: number, size: number, angle = 0, custom?: Pick<CustomSymbol, 'paths'>, { ink = INK, span = 1 }: { ink?: string; span?: number } = {}) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
@@ -15,13 +48,13 @@ function symbolInk(ctx, symbol, x, y, size, angle = 0, custom, { ink = INK, span
   ctx.lineWidth = 0.075;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const line = (...points) => {
+  const line = (...points: number[]) => {
     ctx.beginPath();
     ctx.moveTo(points[0], points[1]);
     for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
     ctx.stroke();
   };
-  const oval = (w, h, fill = false) => {
+  const oval = (w: number, h: number, fill = false) => {
     ctx.beginPath();
     ctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
     if (fill) ctx.fill(); else ctx.stroke();
@@ -115,18 +148,18 @@ function symbolInk(ctx, symbol, x, y, size, angle = 0, custom, { ink = INK, span
   ctx.restore();
 }
 
-function makeCanvas(width, height, density = 1) {
+function makeCanvas(width: number, height: number, density = 1) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * density);
   canvas.height = Math.round(height * density);
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d', { alpha: false })!;
   ctx.scale(canvas.width / width, canvas.height / height);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, width, height);
   return { canvas, ctx };
 }
 
-function chartMetrics(doc, box, axes) {
+function chartMetrics(doc: ChartSource, box: Box, axes: boolean): ChartFrame {
   const free = doc.type === 'crochet';
   const { width, height } = free ? crochetGeometry(doc) : doc;
   const margin = axes && !free ? Math.min(26, box.width / 9, box.height / 9) : 0;
@@ -142,7 +175,7 @@ function chartMetrics(doc, box, axes) {
   };
 }
 
-function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, guides = true, selection = [], warningRows = [] } = {}) {
+function drawChart(ctx: CanvasRenderingContext2D, doc: ChartSource, box: Box, { axes = true, hover = null, mini = false, guides = true, selection = [], warningRows = [] }: DrawOptions = {}): ChartFrame {
   const frame = chartMetrics(doc, box, axes && !mini);
   const { x, y, width, height, stepX, stepY, margin, gutter } = frame;
   const step = Math.min(stepX, stepY);
@@ -170,7 +203,7 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
     const hidden = new Set(layers.filter(row => doc.crochetLayers?.[row.id]?.hidden)
       .flatMap(row => row.entries.map(({ index }) => index)));
     const selected = new Set(selection);
-    const visible = [];
+    const visible: CrochetMark[] = [];
     for (const [index, mark] of doc.marks.entries()) {
       if (hidden.has(index)) continue;
       visible.push(mark);
@@ -186,7 +219,7 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
     drawCrochetJoins(ctx, visible, doc, x, y, step);
     if (hover) {
       ctx.globalAlpha = 0.43;
-      const preview = hover.motif?.marks || [{ x: 0, y: 0, symbol: hover.symbol, custom: hover.custom }];
+      const preview: PreviewMark[] = hover.motif?.marks || [{ x: 0, y: 0, symbol: hover.symbol, custom: hover.custom }];
       for (const mark of preview) {
         symbolInk(ctx, mark.symbol, x + (hover.x + mark.x) * step, y + (hover.y + mark.y) * step, step * 0.92, mark.angle, mark.custom);
       }
@@ -201,7 +234,7 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
     const cx = Number(index) % width;
     const cy = Math.floor(Number(index) / width);
     if (cy >= height || !colors.has(value)) continue;
-    ctx.fillStyle = colors.get(value);
+    ctx.fillStyle = colors.get(value)!;
     ctx.fillRect(x + cx * stepX, y + cy * stepY,
       stepX + Math.min(0.05, stepX / 20), stepY + Math.min(0.05, stepY / 20));
   }
@@ -219,7 +252,7 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
       const cy = Math.floor(Number(index) / width);
       const span = knitSpan(symbol);
       if (cy >= height || cx + span > width) continue;
-      const shade = colors.get(paint?.[Number(index) + Math.floor(span / 2)]);
+      const shade = colors.get(paint?.[Number(index) + Math.floor(span / 2)] as string);
       const ink = shade && darkShade(shade) ? '#fffef9' : INK;
       ctx.save();
       if (paint && span > 1) {
@@ -268,7 +301,7 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
     ctx.font = '500 ' + Math.min(10.5, Math.max(7, step * 0.54)) + 'px ' + FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const labelInterval = spacing => spacing < 9 ? 5 : spacing < 14 ? 2 : 1;
+    const labelInterval = (spacing: number) => spacing < 9 ? 5 : spacing < 14 ? 2 : 1;
     const rowInterval = labelInterval(stepY);
     const columnInterval = labelInterval(stepX);
     const warnings = new Set(warningRows);
@@ -276,12 +309,12 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
       const warning = warnings.has(i);
       if (i === 1 || i === height || i % rowInterval === 0 || warning) {
         ctx.fillStyle = warning ? '#9b4928' : '#636f63';
-        ctx.fillText(warning ? i + '!' : i, x + wide + margin / 2, y + (height - i + 0.5) * stepY);
+        ctx.fillText(warning ? i + '!' : String(i), x + wide + margin / 2, y + (height - i + 0.5) * stepY);
       }
     }
     ctx.fillStyle = '#636f63';
     for (let i = 1; i <= width; i++) {
-      if (i === 1 || i === width || i % columnInterval === 0) ctx.fillText(i, x + (width - i + 0.5) * stepX, y + high + margin / 2);
+      if (i === 1 || i === width || i % columnInterval === 0) ctx.fillText(String(i), x + (width - i + 0.5) * stepX, y + high + margin / 2);
     }
   }
   if (hover) {
@@ -295,12 +328,12 @@ function drawChart(ctx, doc, box, { axes = true, hover = null, mini = false, gui
   return frame;
 }
 
-function darkShade(value) {
+function darkShade(value: string) {
   const rgb = Number.parseInt(value.slice(1), 16);
   return (rgb >> 16) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114 < 138;
 }
 
-function drawCrochetJoins(ctx, marks, doc, x, y, step) {
+function drawCrochetJoins(ctx: CanvasRenderingContext2D, marks: CrochetMark[], doc: CrochetDoc, x: number, y: number, step: number) {
   const { cx, cy } = crochetGeometry(doc);
   ctx.strokeStyle = '#3f7663';
   ctx.lineWidth = Math.max(0.65, step * 0.07);
@@ -323,8 +356,8 @@ function drawCrochetJoins(ctx, marks, doc, x, y, step) {
   }
 }
 
-function drawCrochetNumbers(ctx, doc, layers, { x, y, width, height, stepX, stepY, gutter }) {
-  const { interval = 1, offset = 4 } = doc.crochetNumbers;
+function drawCrochetNumbers(ctx: CanvasRenderingContext2D, doc: CrochetDoc, layers: CrochetRow[], { x, y, width, height, stepX, stepY, gutter }: ChartFrame) {
+  const { interval = 1, offset = 4 } = doc.crochetNumbers!;
   const labelSize = Math.min(11, Math.max(7, stepY * 0.44));
   const edge = x + width * stepX;
   ctx.save();
@@ -343,15 +376,15 @@ function drawCrochetNumbers(ctx, doc, layers, { x, y, width, height, stepX, step
   ctx.restore();
 }
 
-function activeLegend(doc) {
+function activeLegend(doc: ChartSource): LegendItem[] {
   if (doc.type === 'color') return doc.palette.filter(({ id }) => Object.values(doc.cells).includes(id))
     .map(({ hex, name }) => ({ hex, name }));
   if (doc.type === 'crochet') {
     const marks = crochetRows(doc).filter(row => !doc.crochetLayers?.[row.id]?.hidden)
       .flatMap(row => row.entries.map(({ mark }) => mark));
     const values = new Set(marks.map(mark => mark.symbol));
-    for (const members of crochetJoins(marks).values()) values.add(members[0].joinType);
-    const custom = new Map(marks.filter(mark => mark.custom).map(mark => [mark.symbol, { symbol: mark.symbol, name: mark.custom.name, custom: mark.custom }]));
+    for (const members of crochetJoins(marks).values()) values.add(members[0].joinType as string);
+    const custom = new Map<string, LegendItem>(marks.filter(mark => mark.custom).map(mark => [mark.symbol, { symbol: mark.symbol, name: mark.custom!.name, custom: mark.custom }]));
     return [...Object.entries(CROCHET).filter(([id]) => values.has(id)).map(([symbol, name]) => ({ symbol, name })), ...custom.values()];
   }
   const values = new Set(Object.values(doc.cells));

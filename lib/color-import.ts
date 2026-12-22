@@ -1,17 +1,21 @@
-import { FONT } from './chart.js';
-import { COLOR_GRID_MIN, COLOR_GRID_MAX } from './color-edit.js';
+import { FONT } from './chart.ts';
+import { COLOR_GRID_MIN, COLOR_GRID_MAX } from './color-edit.ts';
+
+import type { Cells, ColorGrid } from './types.ts';
 
 export { COLOR_GRID_MIN, COLOR_GRID_MAX };
 const TEXT_LIMIT = 80;
+type Rgb = number[];
+interface ColorSample { rgb: Rgb; frequency: number }
 
-function transparentCanvas(width, height) {
+function transparentCanvas(width: number, height: number) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }) };
+  return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true })! };
 }
 
-function fittedSize(sourceWidth, sourceHeight, width, height) {
+function fittedSize(sourceWidth: number, sourceHeight: number, width: number, height: number) {
   const ratio = Math.min(width / sourceWidth, height / sourceHeight);
   return {
     width: Math.max(1, Math.round(sourceWidth * ratio)),
@@ -19,12 +23,12 @@ function fittedSize(sourceWidth, sourceHeight, width, height) {
   };
 }
 
-export function suggestedImageGrid(image) {
+export function suggestedImageGrid(image: HTMLImageElement) {
   const { width, height } = fittedSize(image.naturalWidth, image.naturalHeight, 32, 32);
   return { width: Math.max(COLOR_GRID_MIN, width), height: Math.max(COLOR_GRID_MIN, height) };
 }
 
-function colorBucket(samples) {
+function colorBucket(samples: ColorSample[]) {
   const low = [255, 255, 255];
   const high = [0, 0, 0];
   let count = 0;
@@ -40,7 +44,7 @@ function colorBucket(samples) {
   return { samples, count, channel: spans.indexOf(span), score: span * Math.sqrt(count) };
 }
 
-function reducedPalette(samples, limit) {
+function reducedPalette(samples: ColorSample[], limit: number): Rgb[] {
   if (samples.length <= limit) return samples.map(sample => sample.rgb);
   const buckets = [colorBucket(samples)];
   while (buckets.length < limit) {
@@ -59,7 +63,7 @@ function reducedPalette(samples, limit) {
   );
 }
 
-function nearestColor(rgb, palette) {
+function nearestColor(rgb: Rgb, palette: Rgb[]) {
   let best = 0;
   let leastDistance = Infinity;
   for (const [index, color] of palette.entries()) {
@@ -72,11 +76,11 @@ function nearestColor(rgb, palette) {
   return best;
 }
 
-const toHex = rgb => '#' + rgb.map(channel => channel.toString(16).padStart(2, '0')).join('');
+const toHex = (rgb: Rgb) => '#' + rgb.map(channel => channel.toString(16).padStart(2, '0')).join('');
 
-export function imagePixelsToGrid({ data, width, height }, limit) {
-  const colors = new Map();
-  const sampled = new Array(width * height);
+export function imagePixelsToGrid({ data, width, height }: Pick<ImageData, 'data' | 'width' | 'height'>, limit: number): ColorGrid {
+  const colors = new Map<number, ColorSample>();
+  const sampled: number[] = new Array(width * height);
   const paper = [255, 254, 249];
   for (let position = 0; position < sampled.length; position++) {
     const index = position * 4;
@@ -96,9 +100,9 @@ export function imagePixelsToGrid({ data, width, height }, limit) {
   const reduced = reducedPalette([...colors.values()], limit);
   const indices = new Map([...colors].map(([key, sample]) => [key, nearestColor(sample.rgb, reduced)]));
   const usage = new Array(reduced.length).fill(0);
-  const cells = {};
+  const cells: Cells = {};
   sampled.forEach((key, index) => {
-    const color = indices.get(key);
+    const color = indices.get(key)!;
     usage[color]++;
     cells[index] = 'import-' + color;
   });
@@ -109,7 +113,7 @@ export function imagePixelsToGrid({ data, width, height }, limit) {
   return { type: 'color', width, height, cells, palette };
 }
 
-export function imageToColorGrid(image, width, height, limit) {
+export function imageToColorGrid(image: HTMLImageElement, width: number, height: number, limit: number) {
   const { ctx } = transparentCanvas(width, height);
   const fitted = fittedSize(image.naturalWidth, image.naturalHeight, width, height);
   ctx.imageSmoothingQuality = 'high';
@@ -117,7 +121,7 @@ export function imageToColorGrid(image, width, height, limit) {
   return imagePixelsToGrid(ctx.getImageData(0, 0, width, height), limit);
 }
 
-export function textToColorGrid(text, width, height, hex) {
+export function textToColorGrid(text: string, width: number, height: number, hex: string): ColorGrid {
   const lines = text.trim().split(/\r?\n/);
   if ([...text.trim()].length > TEXT_LIMIT || lines.length > 6) {
     throw new Error('글자는 한 번에 80자, 6줄까지 변환할 수 있습니다.');
@@ -153,7 +157,7 @@ export function textToColorGrid(text, width, height, hex) {
   sampled.imageSmoothingQuality = 'high';
   sampled.drawImage(canvas, 0, 0, width, height);
   const data = sampled.getImageData(0, 0, width, height).data;
-  const cells = {};
+  const cells: Cells = {};
   for (let position = 0; position < width * height; position++) {
     if (data[position * 4 + 3] >= 83) cells[position] = 'letter';
   }

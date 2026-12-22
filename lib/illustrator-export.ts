@@ -1,15 +1,26 @@
-import { drawChart } from './chart.js';
+import { drawChart } from './chart.ts';
+import type { ChartDoc } from './types.ts';
+
+type Matrix = [number, number, number, number, number, number];
+interface DrawState {
+  fillStyle: string;
+  strokeStyle: string;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  clip: boolean;
+}
 
 const PAGE_W = 595;
 const PAGE_H = 842;
-const n = value => Number(value.toFixed(4)).toString();
+const n = (value: number) => Number(value.toFixed(4)).toString();
 const segments = [
   [[0, 0], [0.55, 0]], [[0.55, 0], [0.55, 0.46]], [[0.55, 0.54], [0.55, 1]],
   [[0.55, 1], [0, 1]], [[0, 1], [0, 0.54]], [[0, 0.46], [0, 0]], [[0, 0.5], [0.55, 0.5]],
 ];
 const digitSegments = ['012345', '12', '01643', '01236', '5612', '05623', '056234', '012', '0123456', '012356'];
 
-function colorCommand(hex, fill) {
+function colorCommand(hex: string, fill: boolean) {
   const match = /^#([\da-f]{6})([\da-f]{2})?$/iu.exec(hex);
   const value = Number.parseInt(match?.[1] ?? '000000', 16);
   const alpha = match?.[2] ? Number.parseInt(match[2], 16) / 255 : 1;
@@ -20,6 +31,14 @@ function colorCommand(hex, fill) {
 }
 
 class IllustratorContext {
+  declare commands: string[];
+  declare stack: [Matrix, DrawState][];
+  declare transform: Matrix;
+  declare state: DrawState;
+  declare path: string[];
+  declare font?: string;
+  declare textAlign?: string;
+
   constructor() {
     this.commands = [];
     this.stack = [];
@@ -27,44 +46,44 @@ class IllustratorContext {
     this.state = { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', clip: false };
     this.beginPath();
   }
-  set fillStyle(value) { this.state.fillStyle = value; }
-  set strokeStyle(value) { this.state.strokeStyle = value; }
-  set lineWidth(value) { this.state.lineWidth = value; }
-  set lineCap(value) { this.state.lineCap = value; }
-  set lineJoin(value) { this.state.lineJoin = value; }
+  set fillStyle(value: string) { this.state.fillStyle = value; }
+  set strokeStyle(value: string) { this.state.strokeStyle = value; }
+  set lineWidth(value: number) { this.state.lineWidth = value; }
+  set lineCap(value: CanvasLineCap) { this.state.lineCap = value; }
+  set lineJoin(value: CanvasLineJoin) { this.state.lineJoin = value; }
   save() {
     this.stack.push([this.transform, this.state]);
     this.state = { ...this.state, clip: false };
   }
   restore() {
     if (this.state.clip) this.commands.push('Q');
-    [this.transform, this.state] = this.stack.pop();
+    [this.transform, this.state] = this.stack.pop()!;
   }
-  translate(x, y) {
+  translate(x: number, y: number) {
     const [a, b, c, d, tx, ty] = this.transform;
     this.transform = [a, b, c, d, tx + x * a + y * c, ty + x * b + y * d];
   }
-  scale(x, y) {
+  scale(x: number, y: number) {
     const [a, b, c, d, tx, ty] = this.transform;
     this.transform = [x * a, x * b, y * c, y * d, tx, ty];
   }
-  rotate(angle) {
+  rotate(angle: number) {
     const [a, b, c, d, tx, ty] = this.transform;
     const u = Math.cos(angle), v = Math.sin(angle);
     this.transform = [a * u + c * v, b * u + d * v, c * u - a * v, d * u - b * v, tx, ty];
   }
-  point(x, y) {
+  point(x: number, y: number) {
     const [a, b, c, d, dx, dy] = this.transform;
     return n(a * x + c * y + dx) + ' ' + n(PAGE_H - (b * x + d * y + dy));
   }
   beginPath() { this.path = []; }
   closePath() { this.path.push('h'); }
-  moveTo(x, y) { this.path.push(this.point(x, y) + ' m'); }
-  lineTo(x, y) { this.path.push(this.point(x, y) + (this.path.length ? ' L' : ' m')); }
-  rect(x, y, w, h) {
+  moveTo(x: number, y: number) { this.path.push(this.point(x, y) + ' m'); }
+  lineTo(x: number, y: number) { this.path.push(this.point(x, y) + (this.path.length ? ' L' : ' m')); }
+  rect(x: number, y: number, w: number, h: number) {
     this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath();
   }
-  ellipse(x, y, rx, ry) {
+  ellipse(x: number, y: number, rx: number, ry: number) {
     const c = 0.5522847498;
     this.moveTo(x + rx, y);
     const parts = [
@@ -76,7 +95,7 @@ class IllustratorContext {
     for (const [a,b,c,d,ex,ey] of parts) this.path.push([this.point(a,b), this.point(c,d), this.point(ex,ey), 'C'].join(' '));
     this.closePath();
   }
-  arc(x, y, radius) { this.ellipse(x, y, radius, radius); }
+  arc(x: number, y: number, radius: number) { this.ellipse(x, y, radius, radius); }
   clip() {
     this.commands.push('q', ...this.path, 'W', 'n');
     this.state.clip = true;
@@ -90,11 +109,11 @@ class IllustratorContext {
       ({ miter: 0, round: 1, bevel: 2 }[this.state.lineJoin] ?? 0) + ' j',
       ...this.path, 'S');
   }
-  fillRect(x, y, w, h) { this.beginPath(); this.rect(x, y, w, h); this.fill(); }
-  fillText(text, x, y) {
+  fillRect(x: number, y: number, w: number, h: number) { this.beginPath(); this.rect(x, y, w, h); this.fill(); }
+  fillText(text: string | number, x: number, y: number) {
     const chars = String(text);
     if (!/^\d+$/u.test(chars)) return;
-    const size = Number(/([\d.]+)px/u.exec(this.font)?.[1] ?? 8) * 0.7;
+    const size = Number(/([\d.]+)px/u.exec(this.font as string)?.[1] ?? 8) * 0.7;
     const start = x - (this.textAlign === 'center' ? size * 0.385 * chars.length : 0);
     this.save();
     this.strokeStyle = this.state.fillStyle;
@@ -114,9 +133,9 @@ class IllustratorContext {
   }
 }
 
-export function illustratorChart(doc) {
+export function illustratorChart(doc: ChartDoc) {
   const ctx = new IllustratorContext();
-  drawChart(ctx, doc, { x: 36, y: 36, width: PAGE_W - 72, height: PAGE_H - 72 }, { guides: false });
+  drawChart(ctx as unknown as CanvasRenderingContext2D, doc, { x: 36, y: 36, width: PAGE_W - 72, height: PAGE_H - 72 }, { guides: false });
   return [
     '%!PS-Adobe-3.0 EPSF-3.0',
     '%%Creator: Looproom',

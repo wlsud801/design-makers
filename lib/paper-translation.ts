@@ -1,6 +1,14 @@
-import { makeDoc, makeId, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT } from './patterns.js';
+import { makeDoc, makeId, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT } from './patterns.ts';
+import type { PaperBlock, PaperDoc, TextBlock } from './types.ts';
 
-export const PAPER_LANGUAGES = {
+export interface PaperTranslator {
+  sourceLanguage: string;
+  targetLanguage: string;
+  translate(input: string, options?: { signal?: AbortSignal }): Promise<string>;
+}
+export interface PaperTranslation { title: string; blocks: Record<string, string> }
+
+export const PAPER_LANGUAGES: Record<string, string> = {
   ko: '한국어',
   en: '영어',
   ja: '일본어',
@@ -11,10 +19,10 @@ export const PAPER_LANGUAGES = {
   es: '스페인어',
 };
 
-export const paperTextBlocks = doc => doc.blocks
+export const paperTextBlocks = (doc: PaperDoc) => doc.blocks
   .flatMap((block, index) => block.type === 'text' && block.text.trim() ? [{ block, number: index + 1 }] : []);
 
-const ENGLISH_STITCHES = {
+const ENGLISH_STITCHES: Record<string, string> = {
   겉뜨기: 'knit', 안뜨기: 'purl', 바늘비우기: 'yarn over',
   '오른코 모아뜨기': 'k2tog', '왼코 모아뜨기': 'ssk',
   '안뜨기로 2코 모아뜨기': 'p2tog', '왼코 안뜨기 모아뜨기(SSP)': 'ssp',
@@ -26,11 +34,11 @@ const ENGLISH_STITCHES = {
 };
 const KOREAN_COUNTS = ['한', '두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
 
-function englishStitchLine(line) {
+function englishStitchLine(line: string) {
   const trimmed = line.trim();
   const label = trimmed.match(/^(?:(평면|원형)\s+)?(\d+)단(?:\s*\((겉면|안면)\))?(?:\s*\((계속)\))?\s*:\s*/u);
   const body = trimmed.slice(label?.[0].length ?? 0);
-  const steps = [];
+  const steps: string[] = [];
   for (const step of body.split(/\s*[,·]\s*/u)) {
     const match = step.match(/^(.+?)\s+(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(코|회|칸)(?:\s*(?:를\s*)?뜨세요)?[.!]?$/u);
     if (!match || !Object.hasOwn(ENGLISH_STITCHES, match[1])) return null;
@@ -50,8 +58,8 @@ function englishStitchLine(line) {
   return indentation + prefix + (label ? translated : translated[0].toUpperCase() + translated.slice(1)) + end + trailing;
 }
 
-function splitText(text, limit) {
-  const chunks = [];
+function splitText(text: string, limit: number) {
+  const chunks: string[] = [];
   let remaining = text;
   while (remaining.length > limit) {
     let end = limit;
@@ -65,7 +73,7 @@ function splitText(text, limit) {
   return chunks;
 }
 
-async function translateChunk(translator, input, signal) {
+async function translateChunk(translator: PaperTranslator, input: string, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
   const body = input.trim();
   if (!/\p{L}/u.test(body)) return input;
@@ -74,7 +82,7 @@ async function translateChunk(translator, input, signal) {
     if (!translated.trim()) throw new Error('Empty translation');
     return input.slice(0, input.length - input.trimStart().length) + translated.trim() + input.slice(input.trimEnd().length);
   } catch (error) {
-    if (error.name !== 'QuotaExceededError' || input.length <= 2) throw error;
+    if ((error as Error).name !== 'QuotaExceededError' || input.length <= 2) throw error;
     let result = '';
     for (const part of splitText(input, Math.max(2, Math.ceil(input.length / 2)))) {
       result += await translateChunk(translator, part, signal);
@@ -83,7 +91,7 @@ async function translateChunk(translator, input, signal) {
   }
 }
 
-async function translateText(translator, text, signal) {
+async function translateText(translator: PaperTranslator, text: string, signal: AbortSignal) {
   // Translate each line independently so row labels and paragraph breaks stay in order.
   let result = '';
   for (const line of text.split(/(\r\n|\n|\r)/)) {
@@ -99,14 +107,14 @@ async function translateText(translator, text, signal) {
   return result;
 }
 
-export async function translatePaper(translator, doc, signal, onProgress) {
+export async function translatePaper(translator: PaperTranslator, doc: PaperDoc, signal: AbortSignal, onProgress: (done: number, total: number) => void): Promise<PaperTranslation> {
   const textBlocks = paperTextBlocks(doc);
   const total = textBlocks.length + Number(Boolean(doc.title.trim()));
   let done = 0;
   onProgress(done, total);
   const title = doc.title.trim() ? await translateText(translator, doc.title, signal) : '';
   if (doc.title.trim()) onProgress(++done, total);
-  const blocks = {};
+  const blocks: Record<string, string> = {};
   for (const { block } of textBlocks) {
     blocks[block.id] = await translateText(translator, block.text, signal);
     onProgress(++done, total);
@@ -114,11 +122,11 @@ export async function translatePaper(translator, doc, signal, onProgress) {
   return { title, blocks };
 }
 
-export function createTranslatedPaper(source, result, language) {
+export function createTranslatedPaper(source: PaperDoc, result: PaperTranslation, language: string): { error: string; paper?: undefined } | { paper: PaperDoc; error?: undefined } {
   if (!Object.hasOwn(PAPER_LANGUAGES, language)) return { error: '번역 언어를 선택하세요.' };
   const title = result.title.trim();
   if (title.length > 100) return { error: '번역 제목은 100자 이하로 줄여 주세요.' };
-  const blocks = source.blocks.flatMap(block => {
+  const blocks = source.blocks.flatMap((block): (PaperBlock | Omit<TextBlock, 'id'>)[] => {
     if (block.type !== 'text' || !Object.hasOwn(result.blocks, block.id)) return [structuredClone(block)];
     return splitText(result.blocks[block.id], PAPER_TEXT_LIMIT).map(text => ({ type: 'text', text }));
   });

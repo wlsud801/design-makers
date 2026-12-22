@@ -1,11 +1,22 @@
-import { addRing, crochetGeometry, makeDoc, makeId } from './patterns.js';
+import { addRing, crochetGeometry, makeDoc, makeId } from './patterns.ts';
+import type { CrochetDoc, CrochetMark, CrochetMotif, MotifMark, Point } from './types.ts';
+
+interface MarkEntry { mark: CrochetMark; index: number; radius?: number | null }
+export interface CrochetRow {
+  id: string;
+  label: string;
+  number: number;
+  circular?: boolean;
+  entries: MarkEntry[];
+  anchorY: number;
+}
 
 const TAU = 2 * Math.PI;
 const LEGACY_EPSILON = 1e-6;
 
 // Older saved charts already encode rotations for automatically placed rings.
 // Match that placement rather than assuming every freehand symbol is part of a ring.
-function legacyRadius(mark) {
+function legacyRadius(mark: CrochetMark) {
   if (mark.round !== undefined || !Number.isFinite(mark.angle)) return null;
   const dx = mark.x - 9;
   const dy = mark.y - 9;
@@ -18,23 +29,23 @@ function legacyRadius(mark) {
   return Math.round(radius / LEGACY_EPSILON);
 }
 
-function splitCrochetMarks(marks) {
+function splitCrochetMarks(marks: CrochetMark[]) {
   const entries = marks
     .map((mark, index) => ({ mark, index, radius: legacyRadius(mark) }));
   const legacyRings = new Set(entries.filter(({ mark, radius }) => radius !== null && mark.angle > LEGACY_EPSILON).map(({ radius }) => radius));
-  const rounds = [];
-  const explicit = new Map();
-  const legacy = new Map();
-  const loose = [];
+  const rounds: MarkEntry[][] = [];
+  const explicit = new Map<number, MarkEntry[]>();
+  const legacy = new Map<number | null, { marks: MarkEntry[]; angle: number }>();
+  const loose: MarkEntry[] = [];
   for (const entry of entries) {
     const { mark, radius } = entry;
-    if (Number.isInteger(mark.round)) {
+    if (mark.round !== undefined && Number.isInteger(mark.round)) {
       if (!explicit.has(mark.round)) {
-        const group = [];
+        const group: MarkEntry[] = [];
         explicit.set(mark.round, group);
         rounds.push(group);
       }
-      explicit.get(mark.round).push(entry);
+      explicit.get(mark.round)!.push(entry);
     } else if (legacyRings.has(radius)) {
       let group = legacy.get(radius);
       if (!group || mark.angle <= group.angle + LEGACY_EPSILON) {
@@ -51,17 +62,17 @@ function splitCrochetMarks(marks) {
   return { rounds, loose };
 }
 
-export const crochetBand = y => 'flat:' + Math.floor(y * 2);
+export const crochetBand = (y: number) => 'flat:' + Math.floor(y * 2);
 
-export function crochetRows(doc) {
+export function crochetRows(doc: Pick<CrochetDoc, 'marks' | 'width' | 'height' | 'roundCenterY' | 'flatRowNumbers'>): CrochetRow[] {
   const { rounds, loose } = splitCrochetMarks(doc.marks);
   const { cx, cy } = crochetGeometry(doc);
-  const angle = mark => (Math.atan2(cx - mark.x, cy - mark.y) + TAU) % TAU;
-  const bands = new Map();
+  const angle = (mark: CrochetMark) => (Math.atan2(cx - mark.x, cy - mark.y) + TAU) % TAU;
+  const bands = new Map<number, MarkEntry[]>();
   for (const entry of loose) {
     const band = Math.floor(entry.mark.y * 2);
     if (!bands.has(band)) bands.set(band, []);
-    bands.get(band).push(entry);
+    bands.get(band)!.push(entry);
   }
   const usedNumbers = new Set(Object.values(doc.flatRowNumbers || {}));
   let nextRow = 1;
@@ -73,7 +84,7 @@ export function crochetRows(doc) {
     }
     return {
       id: 'flat:' + band, label: '평면 ' + number + '단', number,
-      entries: bands.get(band).sort((a, b) => number % 2 === 0 ? a.mark.x - b.mark.x : b.mark.x - a.mark.x),
+      entries: bands.get(band)!.sort((a, b) => number % 2 === 0 ? a.mark.x - b.mark.x : b.mark.x - a.mark.x),
       anchorY: (band + 0.5) / 2,
     };
   });
@@ -90,7 +101,7 @@ export function crochetRows(doc) {
 }
 
 // Materialize old ring numbers before introducing edits that can remove their placement clues.
-export function preserveLegacyRounds(doc) {
+export function preserveLegacyRounds(doc: CrochetDoc) {
   const rows = crochetRows(doc).filter(row => row.circular);
   const used = new Set(rows.filter(row => row.id.startsWith('round:')).map(row => row.number));
   for (const row of rows.filter(row => row.id.startsWith('legacy:'))) {
@@ -100,15 +111,15 @@ export function preserveLegacyRounds(doc) {
     for (const { mark } of row.entries) mark.round = number;
     const state = doc.crochetLayers?.[row.id];
     if (state) {
-      doc.crochetLayers['round:' + number] = state;
-      delete doc.crochetLayers[row.id];
+      doc.crochetLayers!['round:' + number] = state;
+      delete doc.crochetLayers![row.id];
     }
   }
   if (used.size) doc.rings = Math.max(doc.rings ?? 0, ...used);
 }
 
-export function protectedMarks(doc) {
-  const protectedIndices = new Set();
+export function protectedMarks(doc: CrochetDoc) {
+  const protectedIndices = new Set<number>();
   if (doc.crochetLayers) {
     for (const { id, entries } of crochetRows(doc)) {
       const state = doc.crochetLayers[id];
@@ -118,12 +129,12 @@ export function protectedMarks(doc) {
   return protectedIndices;
 }
 
-export function isProtectedBand(doc, y) {
+export function isProtectedBand(doc: CrochetDoc, y: number) {
   const state = doc.crochetLayers?.[crochetBand(y)];
   return state?.hidden || state?.locked;
 }
 
-export function canJoinCrochetMarks(doc, selected) {
+export function canJoinCrochetMarks(doc: CrochetDoc, selected: number[]) {
   if (selected.length < 2) return false;
   const picks = new Set(selected);
   return crochetRows(doc).some(({ id, entries, circular }) => {
@@ -132,29 +143,29 @@ export function canJoinCrochetMarks(doc, selected) {
     const positions = entries.flatMap(({ index }, offset) => picks.has(index) ? [offset] : []);
     if (positions.length !== selected.length) return false;
     const breaks = positions.filter((offset, index) => index > 0 && offset !== positions[index - 1] + 1).length;
-    return breaks === 0 || (circular && breaks === 1 && positions[0] === 0 && positions.at(-1) === entries.length - 1);
+    return breaks === 0 || Boolean(circular && breaks === 1 && positions[0] === 0 && positions.at(-1) === entries.length - 1);
   });
 }
 
-export function crochetJoins(marks) {
-  const groups = new Map();
+export function crochetJoins<T extends { joinId?: string }>(marks: T[]) {
+  const groups = new Map<string, T[]>();
   for (const mark of marks) {
     if (!mark.joinId) continue;
     if (!groups.has(mark.joinId)) groups.set(mark.joinId, []);
-    groups.get(mark.joinId).push(mark);
+    groups.get(mark.joinId)!.push(mark);
   }
   return new Map([...groups].filter(([, members]) => members.length > 1));
 }
 
-export function clearCrochetJoins(marks, joinIds) {
+export function clearCrochetJoins(marks: CrochetMark[], joinIds: Set<string>) {
   for (const mark of marks) {
-    if (!joinIds.has(mark.joinId)) continue;
+    if (!joinIds.has(mark.joinId as string)) continue;
     delete mark.joinId;
     delete mark.joinType;
   }
 }
 
-export function makeCrochetMotif(doc, selected, name) {
+export function makeCrochetMotif(doc: CrochetDoc, selected: number[], name: string): CrochetMotif | null {
   const picked = selected.map(index => doc.marks[index]).filter(Boolean);
   if (picked.length < 2) return null;
   const x = (Math.min(...picked.map(mark => mark.x)) + Math.max(...picked.map(mark => mark.x))) / 2;
@@ -164,7 +175,7 @@ export function makeCrochetMotif(doc, selected, name) {
   return {
     id: makeId(), name,
     marks: picked.map(({ round, ...mark }) => {
-      const relative = { ...mark, x: mark.x - x, y: mark.y - y };
+      const relative: MotifMark = { ...mark, x: mark.x - x, y: mark.y - y };
       if (mark.joinId && joins.get(mark.joinId)?.length !== fullJoins.get(mark.joinId)?.length) {
         delete relative.joinId;
         delete relative.joinType;
@@ -174,7 +185,7 @@ export function makeCrochetMotif(doc, selected, name) {
   };
 }
 
-export function placeCrochetMotif(doc, motif, point) {
+export function placeCrochetMotif(doc: CrochetDoc, motif: CrochetMotif, point: Point) {
   const { width, height } = crochetGeometry(doc);
   const protectedIndices = protectedMarks(doc);
   const blocked = [...protectedIndices].map(index => doc.marks[index]);
@@ -185,7 +196,7 @@ export function placeCrochetMotif(doc, motif, point) {
   if (marks.some(mark => isProtectedBand(doc, mark.y) || blocked.some(other => Math.hypot(other.x - mark.x, other.y - mark.y) < 0.48))) {
     return '숨겨졌거나 잠긴 단에는 모티프를 놓을 수 없습니다.';
   }
-  const keys = new Map();
+  const keys = new Map<string, string>();
   for (const mark of marks) {
     if (mark.joinId) {
       if (!keys.has(mark.joinId)) keys.set(mark.joinId, makeId());
@@ -204,7 +215,9 @@ export const CROCHET_TEMPLATES = {
   flat: '평면 짧은뜨기',
 };
 
-export function makeCrochetTemplate(template) {
+export type CrochetTemplate = keyof typeof CROCHET_TEMPLATES;
+
+export function makeCrochetTemplate(template: CrochetTemplate) {
   const doc = makeDoc('crochet', CROCHET_TEMPLATES[template]);
   if (template === 'flat') {
     for (let row = 0; row < 4; row++) {

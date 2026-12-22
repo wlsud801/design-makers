@@ -1,10 +1,14 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import type { Doc, Workspace } from './types.ts';
 
-const scryptKey = promisify(scrypt);
-let pool;
-let initialized;
+interface UserRow { id: string; email: string; password_hash: string }
+export type AccountResult = { error: string; status: number } | { token: string; email: string };
+
+const scryptKey = promisify(scrypt) as (password: string, salt: string, keylen: number) => Promise<Buffer>;
+let pool: pg.Pool | undefined;
+let initialized: Promise<void> | undefined;
 const schema = `
 CREATE TABLE IF NOT EXISTS looproom_users (
   id text PRIMARY KEY, email text UNIQUE NOT NULL, password_hash text NOT NULL
@@ -27,7 +31,7 @@ CREATE TABLE IF NOT EXISTS looproom_shares (
   doc_id text NOT NULL, UNIQUE (user_id, doc_id)
 );
 `;
-const digest = value => createHash('sha256').update(value).digest('hex');
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const id = () => randomBytes(18).toString('base64url');
 const tokenPattern = /^[A-Za-z0-9_-]{24}$/u;
 
@@ -40,7 +44,7 @@ async function database() {
 }
 
 async function initSchema() {
-  const client = await pool.connect();
+  const client = await pool!.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(577501)');
@@ -52,12 +56,12 @@ async function initSchema() {
   } finally { client.release(); }
 }
 
-async function passwordHash(password, salt) {
+async function passwordHash(password: string, salt: string) {
   return (await scryptKey(password, salt, 64)).toString('hex');
 }
 
-const attempts = new Map();
-function permitAttempt(email) {
+const attempts = new Map<string, { count: number; expires: number }>();
+function permitAttempt(email: string) {
   const time = Date.now();
   for (const [key, value] of attempts) if (value.expires < time) attempts.delete(key);
   let entry = attempts.get(email);
@@ -69,10 +73,10 @@ function permitAttempt(email) {
   return ++entry.count <= 12;
 }
 
-export async function connectAccount(email, password, signup) {
+export async function connectAccount(email: string, password: string, signup: boolean): Promise<AccountResult> {
   if (!permitAttempt(email)) return { error: '잠시 후 다시 시도하세요.', status: 429 };
   const db = await database();
-  let user;
+  let user: UserRow | undefined;
   if (signup) {
     const salt = id();
     const encoded = salt + ':' + await passwordHash(password, salt);
@@ -95,7 +99,7 @@ export async function connectAccount(email, password, signup) {
   return { token, email: user.email };
 }
 
-export async function session(token) {
+export async function session(token: unknown): Promise<{ id: string; email: string } | null> {
   if (typeof token !== 'string' || !tokenPattern.test(token)) return null;
   const db = await database();
   const result = await db.query(`
@@ -104,20 +108,20 @@ export async function session(token) {
   return result.rows[0] ?? null;
 }
 
-export async function disconnectAccount(token) {
+export async function disconnectAccount(token: unknown) {
   if (typeof token === 'string' && tokenPattern.test(token)) {
     const db = await database();
     await db.query('DELETE FROM looproom_sessions WHERE token_hash=$1', [digest(token)]);
   }
 }
 
-export async function cloudWorkspace(user) {
+export async function cloudWorkspace(user: string): Promise<{ revision: number; snapshot: Workspace | null }> {
   const db = await database();
   const result = await db.query('SELECT revision,snapshot FROM looproom_workspaces WHERE user_id=$1', [user]);
   return result.rows[0] ?? { revision: 0, snapshot: null };
 }
 
-export async function saveWorkspace(user, revision, snapshot) {
+export async function saveWorkspace(user: string, revision: number, snapshot: Workspace): Promise<{ revision: number; conflict?: boolean }> {
   const db = await database();
   const client = await db.connect();
   try {
@@ -147,7 +151,7 @@ export async function saveWorkspace(user, revision, snapshot) {
   } finally { client.release(); }
 }
 
-export async function versions(user, id, before = 2147483647) {
+export async function versions(user: string, id: string, before = 2147483647) {
   const db = await database();
   const result = await db.query(`
     SELECT revision,saved_at FROM looproom_versions
@@ -155,13 +159,13 @@ export async function versions(user, id, before = 2147483647) {
   return result.rows;
 }
 
-export async function savedVersion(user, id, revision) {
+export async function savedVersion(user: string, id: string, revision: number) {
   const db = await database();
   const result = await db.query('SELECT doc FROM looproom_versions WHERE user_id=$1 AND doc_id=$2 AND revision=$3', [user, id, revision]);
   return result.rows[0]?.doc ?? null;
 }
 
-export async function setShare(user, doc, enabled) {
+export async function setShare(user: string, doc: string, enabled: boolean): Promise<string | null> {
   const db = await database();
   if (!enabled) {
     await db.query('DELETE FROM looproom_shares WHERE user_id=$1 AND doc_id=$2', [user, doc]);
@@ -178,13 +182,13 @@ export async function setShare(user, doc, enabled) {
   return result.rows[0]?.token ?? null;
 }
 
-export async function sharedWorkspace(token) {
+export async function sharedWorkspace(token: string): Promise<{ doc: Doc; docs: Doc[] } | null> {
   if (!process.env.DATABASE_URL || !tokenPattern.test(token)) return null;
   const db = await database();
   const result = await db.query(`
     SELECT s.doc_id,w.snapshot FROM looproom_shares s JOIN looproom_workspaces w ON w.user_id=s.user_id
     WHERE s.token=$1`, [token]);
-  const entry = result.rows[0];
+  const entry: { doc_id: string; snapshot: Workspace | null } | undefined = result.rows[0];
   if (!entry?.snapshot) return null;
   const source = entry.snapshot.docs.find(doc => doc.id === entry.doc_id);
   if (!source || !['crochet', 'knit', 'color', 'paper'].includes(source.type)) return null;
