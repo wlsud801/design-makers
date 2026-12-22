@@ -1,23 +1,24 @@
 import { NextResponse } from 'next/server';
-import { cloudWorkspace, connectAccount, disconnectAccount, saveWorkspace, savedVersion, session, setShare, versions } from '../../../lib/cloud-store.js';
-import { validDocId, validWorkspace } from '../../../lib/validate-workspace.js';
+import type { NextRequest } from 'next/server';
+import { cloudWorkspace, connectAccount, disconnectAccount, saveWorkspace, savedVersion, session, setShare, versions } from '../../../lib/cloud-store.ts';
+import { validDocId, validWorkspace } from '../../../lib/validate-workspace.ts';
 
 export const dynamic = 'force-dynamic';
 const sessionCookie = 'looproom_session';
 const maxBytes = 32 * 1024 * 1024;
-const reply = (result, status = 200) => NextResponse.json(result, { status, headers: { 'Cache-Control': 'no-store' } });
+const reply = (result: object, status = 200) => NextResponse.json(result, { status, headers: { 'Cache-Control': 'no-store' } });
 const unsupported = () => reply({ error: '서버에 계정 저장이 연결되지 않았습니다.' }, 503);
 
-function sameOrigin(request) {
+function sameOrigin(request: NextRequest) {
   const origin = request.headers.get('origin');
   const expected = process.env.LOOPROOM_PUBLIC_ORIGIN || request.nextUrl.origin;
   return origin === expected;
 }
 
-async function readBody(request) {
+async function readBody(request: NextRequest) {
   const reader = request.body?.getReader();
   if (!reader) throw new Error('Empty request');
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
   while (true) {
     const { done, value } = await reader.read();
@@ -32,7 +33,7 @@ async function readBody(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function GET(request) {
+export async function GET(request: NextRequest) {
   if (!process.env.DATABASE_URL) return unsupported();
   try {
     const user = await session(request.cookies.get(sessionCookie)?.value);
@@ -55,7 +56,7 @@ export async function GET(request) {
   } catch { return reply({ error: '계정 작업물을 불러오지 못했습니다.' }, 500); }
 }
 
-export async function POST(request) {
+export async function POST(request: NextRequest) {
   if (!process.env.DATABASE_URL) return unsupported();
   if (!sameOrigin(request)) return reply({ error: '이 작업실에서 계정 요청을 다시 시도하세요.' }, 403);
   if (Number(request.headers.get('content-length')) > maxBytes) return reply({ error: '작업 데이터가 32MB를 넘습니다.' }, 413);
@@ -65,7 +66,7 @@ export async function POST(request) {
   if (!value) return reply({ error: '요청 데이터 크기를 확인하세요.' }, 413);
   const { action } = value;
   const secure = new URL(process.env.LOOPROOM_PUBLIC_ORIGIN || request.nextUrl.origin).protocol === 'https:';
-  const cookie = { httpOnly: true, sameSite: 'lax', secure, path: '/' };
+  const cookie = { httpOnly: true, sameSite: 'lax', secure, path: '/' } as const;
   const token = request.cookies.get(sessionCookie)?.value;
   try {
     if (['signup', 'login'].includes(action)) {
@@ -78,7 +79,7 @@ export async function POST(request) {
         return reply({ error: '가입용 초대 코드를 확인하세요.' }, 403);
       }
       const result = await connectAccount(email, password, signup);
-      if (result.error) return reply({ error: result.error }, result.status);
+      if ('error' in result) return reply({ error: result.error }, result.status);
       const response = reply({ email: result.email });
       response.cookies.set(sessionCookie, result.token, { ...cookie, maxAge: 30 * 86400 });
       return response;
