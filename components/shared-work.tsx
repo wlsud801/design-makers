@@ -2,13 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { PaperPreview } from './workspace-ui';
 import { renderChartPage } from '../lib/print';
+import type { ChartDoc, Doc } from '../lib/types';
 
-export default function SharedWork({ doc, docs }) {
-  const mount = useRef(null);
+export default function SharedWork({ doc, docs }: { doc: Doc; docs: Doc[] }) {
+  const mount = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
   useEffect(() => {
     if (mount.current) {
-      const canvas = renderChartPage(doc, 1);
+      const canvas = renderChartPage(doc as ChartDoc, 1);
       canvas.setAttribute('aria-label', doc.title || '공유 도안');
       mount.current.replaceChildren(canvas);
     }

@@ -1,9 +1,25 @@
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { applyKnitRow } from '../lib/pattern-import';
 import { IconButton } from './controls';
 import Icon from './icon';
+import type { Cells, KnitDoc } from '../lib/types';
 
-export function KnitColors({ doc, tool, paint, onPaint, onEdit, canAdd }) {
+interface KnitColorsProps {
+  doc: KnitDoc;
+  tool: string;
+  paint: string | null | undefined;
+  onPaint: (id: string | null) => void;
+  onEdit: (id: string | null) => void;
+  canAdd: boolean;
+}
+interface KnitRowFormProps {
+  doc: KnitDoc;
+  onSave: (number: number, cells: Cells) => void;
+  onCancel: () => void;
+}
+
+export function KnitColors({ doc, tool, paint, onPaint, onEdit, canAdd }: KnitColorsProps) {
   return <details className="inspector-section crochet-section knit-colors" open={tool === 'knit-color' ? true : undefined}>
     <summary><h3>차트 배색</h3></summary>
     <div className="crochet-panel">
@@ -12,7 +28,7 @@ export function KnitColors({ doc, tool, paint, onPaint, onEdit, canAdd }) {
           <div className="knit-swatch-slot" key={color.id}>
             <button type="button" className="knit-swatch" aria-label={color.name + ' 칠하기'} title={color.name}
               aria-pressed={tool === 'knit-color' && paint === color.id} onClick={() => onPaint(color.id)}>
-              <span className="swatch" style={{ '--swatch': color.hex }} />
+              <span className="swatch" style={{ '--swatch': color.hex } as CSSProperties} />
             </button>
             <IconButton label={color.name + ' 색 편집'} icon="more" onClick={() => onEdit(color.id)} />
           </div>
@@ -31,7 +47,7 @@ export function KnitColors({ doc, tool, paint, onPaint, onEdit, canAdd }) {
   </details>;
 }
 
-export function KnitRowForm({ doc, onSave, onCancel }) {
+export function KnitRowForm({ doc, onSave, onCancel }: KnitRowFormProps) {
   const [error, setError] = useState('');
   return <form className="crochet-form" onSubmit={event => {
     event.preventDefault();
@@ -39,7 +55,7 @@ export function KnitRowForm({ doc, onSave, onCancel }) {
     const number = Number(fields.get('row'));
     const result = applyKnitRow(doc, number, String(fields.get('body')));
     if (result.error) { setError(result.error); return; }
-    onSave(number, result.cells);
+    onSave(number, result.cells!);
   }}>
     <label>단 번호<input name="row" type="number" required min={1} max={doc.height} step={1} defaultValue={1}
       onChange={() => setError('')} /></label>

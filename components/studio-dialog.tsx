@@ -1,4 +1,5 @@
 import dynamic from 'next/dynamic';
+import type { ReactNode, RefObject } from 'react';
 import { TYPES, isPaper, PAPER_BLOCK_LIMIT } from '../lib/patterns';
 import { CROCHET_TEMPLATES } from '../lib/crochet-edit';
 import { Choice, Dialog } from './controls';
@@ -9,17 +10,62 @@ import { KnitRowForm } from './knit-tools';
 import PaperTranslation from './paper-translation';
 import CloudWorkspace from './cloud-workspace';
 import { ChartAssistant, PatternFileForm } from './pattern-ai';
+import type { CrochetTemplate } from '../lib/crochet-edit';
+import type { PatternChart } from '../lib/pattern-ai';
+import type { ApparelDoc, Cells, ChartDoc, Doc, DocType, GridDoc, KnitDoc, PaperDoc, SymbolPath, Workspace } from '../lib/types';
+
+export interface DialogState {
+  name: string;
+  type?: string;
+  id?: string | null;
+  written?: boolean;
+}
+export interface StudioActions {
+  create: (type: DocType) => void;
+  attach: (sourceId: string, paperId?: string, written?: boolean) => void;
+  saveColor: (id: string | null | undefined, name: string, hex: string) => void;
+  exportFile: (type: string) => void;
+  deleteDoc: () => void;
+  newDialog: () => void;
+  patternFileDialog: (type?: string) => void;
+  getWorkspace: () => Workspace;
+  loadCloud: (snapshot: Workspace) => void;
+  openCloudVersion: (original: Doc) => void;
+  applyChartProposal: (original: PatternChart, next: PatternChart) => void;
+  exportChartExchange: () => void;
+  importDialog: (type?: string) => void;
+  colorImportDialog: () => void;
+  saveTranslatedPaper: (next: PaperDoc) => void;
+  templatesDialog: () => void;
+  saveKnitRow: (number: number, cells: Cells) => void;
+  useTemplate: (template: CrochetTemplate) => void;
+  saveSymbol: (name: string, paths: SymbolPath[]) => void;
+  saveMotif: (name: string) => void;
+  importChart: (chart: ChartDoc, message?: string) => void;
+  confirmDelete: () => void;
+  duplicate: () => void;
+}
+interface StudioDialogProps {
+  state: DialogState | null;
+  doc: Doc | undefined;
+  docs: Doc[];
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  writtenBlockCount: number;
+  close: () => void;
+  actions: StudioActions;
+}
 
 const ThreePreview = dynamic(() => import('./three-preview'), { ssr: false, loading: () => <p>3D 화면을 여는 중…</p> });
 
-export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlockCount, close, actions }) {
-  let title;
-  let content;
+export default function StudioDialog({ state, doc: current, docs, dialogRef, writtenBlockCount, close, actions }: StudioDialogProps) {
+  const doc = current!;
+  let title: string | undefined;
+  let content: ReactNode;
   switch (state?.name) {
     case 'new':
       title = '새 작업 만들기';
       content = <div className="dialog-choices">{Object.entries(TYPES).map(([type, info]) => (
-        <Choice key={type} icon={info.icon} label={info.document} onClick={() => actions.create(type)} />
+        <Choice key={type} icon={info.icon} label={info.document} onClick={() => actions.create(type as DocType)} />
       ))}
         <Choice icon="ring" label="코바늘 템플릿" onClick={actions.templatesDialog} />
         <Choice icon="page" label="서술 도안 가져오기" onClick={() => actions.importDialog()} />
@@ -30,7 +76,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
     case 'crochet-templates':
       title = '코바늘 템플릿';
       content = <div className="dialog-choices">{Object.entries(CROCHET_TEMPLATES).map(([id, label]) => (
-        <Choice key={id} icon={id === 'flat' ? 'grid' : 'ring'} label={label} onClick={() => actions.useTemplate(id)} />
+        <Choice key={id} icon={id === 'flat' ? 'grid' : 'ring'} label={label} onClick={() => actions.useTemplate(id as CrochetTemplate)} />
       ))}</div>;
       break;
     case 'crochet-symbol':
@@ -47,7 +93,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       break;
     case 'chart-assistant':
       title = '문장으로 도안 편집';
-      content = <ChartAssistant doc={doc} onApply={actions.applyChartProposal} />;
+      content = <ChartAssistant doc={doc as PatternChart} onApply={actions.applyChartProposal} />;
       break;
     case 'pattern-import':
       title = '서술 도안 가져오기';
@@ -55,7 +101,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       break;
     case 'knit-row':
       title = '단별 뜨는 법 입력';
-      content = <KnitRowForm doc={doc} onSave={actions.saveKnitRow} onCancel={close} />;
+      content = <KnitRowForm doc={doc as KnitDoc} onSave={actions.saveKnitRow} onCancel={close} />;
       break;
     case 'color-import':
       title = '이미지·글자 변환';
@@ -63,27 +109,28 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
       break;
     case 'paper-translation':
       title = '문서 번역';
-      content = <PaperTranslation doc={doc} onSave={actions.saveTranslatedPaper} onCancel={close} />;
+      content = <PaperTranslation doc={doc as PaperDoc} onSave={actions.saveTranslatedPaper} onCancel={close} />;
       break;
     case 'fabric-preview':
       title = doc.type === 'apparel' ? '3D 착용 미리보기' : '편물 3D 미리보기';
-      content = <ThreePreview doc={doc} />;
+      content = <ThreePreview doc={doc as ChartDoc | ApparelDoc} />;
       break;
     case 'cloud':
       title = '계정과 공유';
-      content = <CloudWorkspace doc={doc} getWorkspace={actions.getWorkspace} onLoad={actions.loadCloud} onVersion={actions.openCloudVersion} />;
+      content = <CloudWorkspace doc={current} getWorkspace={actions.getWorkspace} onLoad={actions.loadCloud} onVersion={actions.openCloudVersion} />;
       break;
     case 'export':
       title = '파일 내보내기';
       content = <>
-        {isPaper(doc) && <p className="dialog-note">이미지는 현재 페이지를, PDF는 전체 문서를 저장합니다.</p>}
-        <div className="dialog-choices">{[['png', 'PNG 이미지', 'image'], ['jpg', 'JPG 이미지', 'image'], ['pdf', 'PDF 문서', 'page'], ...(!isPaper(doc) ? [['ai', 'Illustrator 벡터 (.ai)', 'page']] : [])].map(([type, name, icon]) => (
+        {isPaper(current) && <p className="dialog-note">이미지는 현재 페이지를, PDF는 전체 문서를 저장합니다.</p>}
+        <div className="dialog-choices">{[['png', 'PNG 이미지', 'image'], ['jpg', 'JPG 이미지', 'image'], ['pdf', 'PDF 문서', 'page'], ...(!isPaper(current) ? [['ai', 'Illustrator 벡터 (.ai)', 'page']] : [])].map(([type, name, icon]) => (
           <Choice key={type} icon={icon} label={name} tail="download" onClick={() => actions.exportFile(type)} />
         ))}</div>
       </>;
       break;
     case 'color': {
-      const shade = doc.palette.find(color => color.id === state.id);
+      const { palette } = doc as GridDoc;
+      const shade = palette.find(color => color.id === state.id);
       title = shade ? '실 색상 편집' : '실 색상 추가';
       content = <form key={state.id || 'new'} onSubmit={event => {
         event.preventDefault();
@@ -91,7 +138,7 @@ export default function StudioDialog({ state, doc, docs, dialogRef, writtenBlock
         actions.saveColor(state.id, String(fields.get('name')).trim(), String(fields.get('hex')));
       }}>
         <div className="color-fields">
-          <label>실 이름<input name="name" required maxLength={24} defaultValue={shade?.name || '실 ' + (doc.palette.length + 1)} /></label>
+          <label>실 이름<input name="name" required maxLength={24} defaultValue={shade?.name || '실 ' + (palette.length + 1)} /></label>
           <label>색상<input name="hex" type="color" defaultValue={shade?.hex || '#608db0'} /></label>
         </div>
         <button type="submit" className="primary-button full">저장</button>

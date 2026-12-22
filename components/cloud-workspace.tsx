@@ -1,56 +1,68 @@
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Doc, Workspace } from '../lib/types';
 
-async function cloudRequest(init, query = '') {
+interface CloudError extends Error { status?: number }
+interface AccountState { email: string; revision: number; snapshot: Workspace | null }
+interface SavedVersion { revision: number; saved_at: string }
+interface CloudWorkspaceProps {
+  doc?: Doc;
+  getWorkspace: () => Workspace;
+  onLoad: (snapshot: Workspace) => void;
+  onVersion: (doc: Doc) => void;
+}
+
+async function cloudRequest(init?: RequestInit, query = '') {
   const response = await fetch('/api/workspace' + query, { cache: 'no-store', ...init });
   const result = await response.json();
   if (!response.ok) {
-    const failure = new Error(result.error || '계정에 로그인하세요.');
+    const failure: CloudError = new Error(result.error || '계정에 로그인하세요.');
     failure.status = response.status;
     throw failure;
   }
   return result;
 }
-const cloudAction = (action, fields = {}) => cloudRequest({
+const cloudAction = (action: string, fields: object = {}) => cloudRequest({
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...fields }),
 });
 
-export default function CloudWorkspace({ doc, getWorkspace, onLoad, onVersion }) {
-  const [account, setAccount] = useState(null);
+export default function CloudWorkspace({ doc, getWorkspace, onLoad, onVersion }: CloudWorkspaceProps) {
+  const [account, setAccount] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [revision, setRevision] = useState(0);
-  const [serverSnapshot, setServerSnapshot] = useState(null);
+  const [serverSnapshot, setServerSnapshot] = useState<Workspace | null>(null);
   const [shareUrl, setShareUrl] = useState('');
-  const [versionList, setVersionList] = useState(null);
+  const [versionList, setVersionList] = useState<SavedVersion[] | null>(null);
   const [confirmLoad, setConfirmLoad] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
   const [conflict, setConflict] = useState(false);
 
-  function showAccount(result) {
+  function showAccount(result: AccountState) {
     setAccount(result.email);
     setRevision(result.revision);
     setServerSnapshot(result.snapshot);
   }
   useEffect(() => {
     const controller = new AbortController();
-    cloudRequest({ signal: controller.signal }).then(showAccount, failure => {
+    cloudRequest({ signal: controller.signal }).then(showAccount, (failure: CloudError) => {
       if (!controller.signal.aborted && failure.status !== 401) setError(failure.message);
     }).finally(() => { if (!controller.signal.aborted) setChecked(true); });
     return () => controller.abort();
   }, []);
 
-  async function run(work) {
+  async function run(work: () => Promise<void>) {
     setBusy(true); setError(''); setNotice('');
     try { await work(); }
     catch (failure) {
-      setError(failure.message);
-      if (failure.status === 409) setConflict(true);
+      setError((failure as CloudError).message);
+      if ((failure as CloudError).status === 409) setConflict(true);
     } finally { setBusy(false); }
   }
-  function login(event) {
+  function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
     run(async () => {
@@ -80,24 +92,24 @@ export default function CloudWorkspace({ doc, getWorkspace, onLoad, onVersion })
       setNotice('서버에 저장한 작업을 열었습니다.');
     });
   }
-  function share(enabled) {
+  function share(enabled: boolean) {
     run(async () => {
-      const result = await cloudAction('share', { doc: doc.id, enabled });
+      const result = await cloudAction('share', { doc: doc!.id, enabled });
       setShareUrl(result.token ? new URL('/share/' + result.token, window.location.origin).href : '');
       setNotice(enabled ? '읽기 전용 공유 링크를 만들었습니다.' : '공유 링크를 해제했습니다.');
     });
   }
-  function history(before) {
-    const params = new URLSearchParams({ doc: doc.id });
-    if (before) params.set('before', before);
+  function history(before?: number) {
+    const params = new URLSearchParams({ doc: doc!.id });
+    if (before) params.set('before', String(before));
     run(async () => {
       const result = await cloudRequest(undefined, '?' + params);
-      setVersionList(previous => before ? [...previous, ...result.versions] : result.versions);
+      setVersionList(previous => before ? [...previous!, ...result.versions] : result.versions);
     });
   }
-  function openVersion(version) {
+  function openVersion(version: number) {
     run(async () => {
-      const params = new URLSearchParams({ doc: doc.id, version });
+      const params = new URLSearchParams({ doc: doc!.id, version: String(version) });
       const result = await cloudRequest(undefined, '?' + params);
       onVersion(result.doc);
     });
@@ -138,7 +150,7 @@ export default function CloudWorkspace({ doc, getWorkspace, onLoad, onVersion })
           <button type="button" className="soft-button" disabled={busy} onClick={() => openVersion(version.revision)}>사본으로 열기</button>
         </div>)}
         {versionList.length >= 30 && <button type="button" className="soft-button" disabled={busy}
-          onClick={() => history(versionList.at(-1).revision)}>이전 기록 더 보기</button>}
+          onClick={() => history(versionList.at(-1)!.revision)}>이전 기록 더 보기</button>}
       </section>}
     </> : <form className="assistant-form" onSubmit={login}>
       <label>이메일<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>

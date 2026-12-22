@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeFabric, makeGarment, yarnNames } from '../lib/fabric-preview';
+import type { BodySize, YarnName } from '../lib/fabric-preview';
+import type { ApparelDoc, ChartDoc } from '../lib/types';
 
-function disposeScene(scene) {
-  const resources = new Set();
-  scene.traverse(child => {
+function disposeScene(scene: THREE.Scene) {
+  const resources = new Set<{ dispose(): void }>();
+  scene.traverse(object => {
+    const child = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     if (child.geometry) resources.add(child.geometry);
     if (child.material) {
       if (child.material.map) resources.add(child.material.map);
@@ -15,19 +18,20 @@ function disposeScene(scene) {
   for (const resource of resources) resource.dispose();
 }
 
-export default function ThreePreview({ doc }) {
+export default function ThreePreview({ doc }: { doc: ChartDoc | ApparelDoc }) {
   const apparel = doc.type === 'apparel';
-  const viewport = useRef(null);
-  const cameraAction = useRef(null);
-  const [yarn, setYarn] = useState('wool');
+  const measurements = doc.type === 'apparel' ? doc.apparel.measurements : undefined;
+  const viewport = useRef<HTMLDivElement>(null);
+  const cameraAction = useRef<((direction: string) => void) | null>(null);
+  const [yarn, setYarn] = useState<YarnName>('wool');
   const [hex, setHex] = useState('#88aa92');
-  const [round, setRound] = useState(doc.knitReading === 'round');
-  const [body, setBody] = useState({ height: 168, chest: doc.apparel?.measurements.chest ?? 92, shoulder: doc.apparel?.measurements.shoulder ?? 39 });
+  const [round, setRound] = useState('knitReading' in doc && doc.knitReading === 'round');
+  const [body, setBody] = useState<BodySize>({ height: 168, chest: measurements?.chest ?? 92, shoulder: measurements?.shoulder ?? 39 });
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const root = viewport.current;
-    let renderer;
+    const root = viewport.current!;
+    let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true }); }
     catch { setError('이 브라우저에서 3D를 열려면 WebGL 2가 필요합니다.'); return; }
     setError('');
@@ -40,7 +44,7 @@ export default function ThreePreview({ doc }) {
     const mainLight = new THREE.DirectionalLight('#fff9e8', 2.25);
     mainLight.position.set(3, 4, 4);
     scene.add(mainLight);
-    const object = apparel ? makeGarment(doc, body, yarn) : makeFabric(doc, { hex, yarn, round });
+    const object = doc.type === 'apparel' ? makeGarment(doc, body, yarn) : makeFabric(doc, { hex, yarn, round });
     scene.add(object);
     const camera = new THREE.PerspectiveCamera(35, 1, 0.03, 35);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -49,8 +53,8 @@ export default function ThreePreview({ doc }) {
     bounds.getCenter(controls.target);
     const distance = Math.max(2.7, bounds.getSize(new THREE.Vector3()).length() * 1.6);
     const render = () => renderer.render(scene, camera);
-    const angle = direction => {
-      const theta = { front: 0, side: Math.PI / 2, back: Math.PI, initial: Math.PI / 8 }[direction];
+    const angle = (direction: string) => {
+      const theta = ({ front: 0, side: Math.PI / 2, back: Math.PI, initial: Math.PI / 8 } as Record<string, number>)[direction];
       camera.position.set(Math.sin(theta) * distance, controls.target.y + 0.1, Math.cos(theta) * distance);
       controls.update();
       render();
@@ -83,7 +87,7 @@ export default function ThreePreview({ doc }) {
     <div className="fabric-view" ref={viewport} />
     {error && <p role="alert">{error}</p>}
     <div className="fabric-controls">
-      <label>실 종류<select value={yarn} onChange={e => setYarn(e.target.value)}>
+      <label>실 종류<select value={yarn} onChange={e => setYarn(e.target.value as YarnName)}>
         {Object.entries(yarnNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
       {!apparel && <><label>기본 실 색상<input type="color" value={hex} onChange={e => setHex(e.target.value)} /></label>
@@ -91,8 +95,8 @@ export default function ThreePreview({ doc }) {
           <option value="flat">평면</option><option value="round">원통</option>
         </select></label></>}
       {apparel && Object.entries({ height: ['키', 130, 195], chest: ['가슴 둘레', 55, 155], shoulder: ['어깨 너비', 25, 65] })
-        .map(([key, [label, min, max]]) => <label key={key}>{label} {body[key]} cm
-          <input type="range" min={min} max={max} value={body[key]} onChange={e => {
+        .map(([key, [label, min, max]]) => <label key={key}>{label} {body[key as keyof BodySize]} cm
+          <input type="range" min={min} max={max} value={body[key as keyof BodySize]} onChange={e => {
             const value = Number(e.target.value);
             setBody(previous => ({ ...previous, [key]: value }));
           }} /></label>)}

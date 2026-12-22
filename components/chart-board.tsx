@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { drawChart } from '../lib/chart';
 import { cellAspectRatio } from '../lib/color-gauge';
@@ -7,13 +8,70 @@ import { crochetGeometry, knitSpan } from '../lib/patterns';
 import { clearCrochetJoins, isProtectedBand, preserveLegacyRounds, protectedMarks } from '../lib/crochet-edit';
 import { includeWholeKnitSymbols, knitRect, knitRepeatTarget, paintKnitArea, putKnitSymbol, repeatKnitArea } from '../lib/knit-edit';
 import { IconButton } from './controls';
+import type { JoinType } from './crochet-tools';
+import type { ChartFrame } from '../lib/chart';
+import type { RepeatSide } from '../lib/knit-edit';
+import type { Cells, ChartDoc, CrochetDoc, CrochetMark, CrochetMotif, GridDoc, KnitDoc, LibrarySymbol, Point, Rect } from '../lib/types';
+
+interface BoardPoint extends Point { rawX?: number; rawY?: number }
+interface BoardGeometry { width: number; height: number; frame?: ChartFrame }
+interface Stroke {
+  tool: string;
+  pointer: number;
+  point: BoardPoint | null;
+  start?: BoardPoint;
+  additive?: boolean;
+  side?: RepeatSide;
+  draft?: ChartDoc;
+  edited?: boolean;
+  custom?: LibrarySymbol;
+  symbol?: string | null;
+  area?: BoardPoint | null;
+  originalColors?: Cells | null;
+  spans?: Map<number, number[]> | null;
+}
+interface KnitClip {
+  type: 'knit';
+  width: number;
+  height: number;
+  items: { x: number; y: number; symbol: string }[];
+  colors: { x: number; y: number; color: string }[];
+}
+interface CrochetClip { type: 'crochet'; items: CrochetMark[]; colors?: undefined }
+type BoardClipboard = KnitClip | CrochetClip | { type?: undefined; items?: undefined; colors?: undefined };
+interface JoinMenu { x: number; y: number; selection: number[] }
+interface BoardModel {
+  doc: ChartDoc;
+  tool: string;
+  symbol: string;
+  custom?: LibrarySymbol;
+  selection: number[];
+  canJoin?: boolean;
+  motif?: CrochetMotif;
+  warningRows?: number[];
+}
+interface ChartBoardProps extends BoardModel {
+  onJoin?: (type: JoinType) => void;
+  knitPaint: string | null | undefined;
+  onNotice: (text: string) => void;
+  onPick: (index: number) => void;
+  onSelect: (indices: number[], additive?: boolean) => void;
+  onPlaceMotif: (point: Point) => void;
+  setTool: (tool: string) => void;
+  onCommit: (doc: ChartDoc) => void;
+  undo: () => void;
+  redo: () => void;
+  hasUndo: boolean;
+  hasRedo: boolean;
+  toggleMirror: () => void;
+}
 
 const MAX_ZOOM = 3;
 const zoomLevels = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, MAX_ZOOM];
-const vectors = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const repeatDirections = { left: '왼쪽', right: '오른쪽', top: '위쪽', bottom: '아래쪽' };
+const vectors: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const repeatDirections: Record<RepeatSide, string> = { left: '왼쪽', right: '오른쪽', top: '위쪽', bottom: '아래쪽' };
 
-function nearestCrochetMark(doc, point, radius, skip = new Set()) {
+function nearestCrochetMark(doc: CrochetDoc, point: BoardPoint, radius: number, skip = new Set<number>()) {
   const { rawX = point.x, rawY = point.y } = point;
   let index = -1;
   let distance = radius;
@@ -25,7 +83,7 @@ function nearestCrochetMark(doc, point, radius, skip = new Set()) {
   return index;
 }
 
-function putMark(doc, point, tool, symbol, custom) {
+function putMark(doc: ChartDoc, point: BoardPoint, tool: string, symbol: string | null | undefined, custom?: LibrarySymbol) {
   const { x, y, rawX = x, rawY = y } = point;
   if (doc.type === 'crochet') {
     const nearest = nearestCrochetMark(doc, { x, y, rawX, rawY }, tool === 'erase' ? 0.48 : 0.28);
@@ -36,18 +94,18 @@ function putMark(doc, point, tool, symbol, custom) {
     } else if (nearest >= 0) {
       const mark = doc.marks[nearest];
       if (mark.symbol === symbol) return false;
-      mark.symbol = symbol;
+      mark.symbol = symbol as string;
       if (custom) mark.custom = custom;
       else delete mark.custom;
     } else {
       if (isProtectedBand(doc, y)) return false;
-      doc.marks.push({ x, y, symbol, angle: 0, ...(custom && { custom }) });
+      doc.marks.push({ x, y, symbol: symbol as string, angle: 0, ...(custom && { custom }) });
     }
     return true;
   }
   if (doc.type === 'knit') {
     if (tool === 'knit-color') return paintKnitArea(doc, knitRect(point, point), symbol);
-    return putKnitSymbol(doc, point, tool === 'erase' ? null : symbol);
+    return putKnitSymbol(doc, point, tool === 'erase' ? null : symbol as string);
   }
 
   let changed = false;
@@ -58,31 +116,31 @@ function putMark(doc, point, tool, symbol, custom) {
       delete doc.cells[key];
       changed = true;
     } else if (tool !== 'erase' && doc.cells[key] !== symbol) {
-      doc.cells[key] = symbol;
+      doc.cells[key] = symbol as string;
       changed = true;
     }
   }
   return changed;
 }
 
-export default function ChartBoard({ doc, tool, symbol, custom, selection, canJoin, onJoin, motif, knitPaint, warningRows, onNotice, onPick, onSelect, onPlaceMotif, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }) {
+export default function ChartBoard({ doc, tool, symbol, custom, selection, canJoin, onJoin, motif, knitPaint, warningRows, onNotice, onPick, onSelect, onPlaceMotif, setTool, onCommit, undo, redo, hasUndo, hasRedo, toggleMirror }: ChartBoardProps) {
   const [zoom, setZoom] = useState(1);
   const [snap, setSnap] = useState(true);
-  const [joinMenu, setJoinMenu] = useState(null);
+  const [joinMenu, setJoinMenu] = useState<JoinMenu | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const canvas = useRef(null);
-  const joinMenuRef = useRef(null);
-  const viewport = useRef(null);
-  const status = useRef(null);
-  const dimension = useRef(null);
-  const cursor = useRef(null);
-  const stroke = useRef(null);
-  const clipboard = useRef([]);
-  const geometry = useRef(null);
-  const repeatBox = useRef(null);
-  const repeatSource = useRef(null);
-  const repeatAnchor = useRef(null);
-  const model = useRef({ doc, tool, symbol, custom, selection, canJoin, motif, warningRows });
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const joinMenuRef = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLSpanElement>(null);
+  const dimension = useRef<HTMLSpanElement>(null);
+  const cursor = useRef<BoardPoint | null>(null);
+  const stroke = useRef<Stroke | null>(null);
+  const clipboard = useRef<BoardClipboard>({});
+  const geometry = useRef<BoardGeometry | null>(null);
+  const repeatBox = useRef<HTMLDivElement>(null);
+  const repeatSource = useRef<Rect | null>(null);
+  const repeatAnchor = useRef<Point | null>(null);
+  const model = useRef<BoardModel>({ doc, tool, symbol, custom, selection, canJoin, motif, warningRows });
   const free = doc.type === 'crochet';
   const knit = doc.type === 'knit';
   const cellAspect = cellAspectRatio(doc);
@@ -92,21 +150,22 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     if (!canvas.current || !geometry.current) return;
     const { width, height } = geometry.current;
     const drawing = stroke.current?.draft || model.current.doc;
-    const ctx = canvas.current.getContext('2d');
+    const grid = drawing as GridDoc;
+    const ctx = canvas.current.getContext('2d')!;
     ctx.setTransform(canvas.current.width / width, 0, 0, canvas.current.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const active = model.current;
     const span = knit && active.tool === 'brush' ? knitSpan(active.symbol) : 1;
-    const invalid = cursor.current && knit && cursor.current.x + span > drawing.width;
+    const invalid = cursor.current && knit && cursor.current.x + span > grid.width;
     const hover = cursor.current && (!free || active.tool === 'brush' || active.tool === 'motif')
       ? { ...cursor.current, symbol: active.symbol, custom: active.custom, motif: active.tool === 'motif' ? active.motif : null,
-        span: invalid ? drawing.width - cursor.current.x : span, invalid }
+        span: invalid ? grid.width - cursor.current.x : span, invalid }
       : null;
     const frame = drawChart(ctx, drawing, { x: 0, y: 0, width, height },
       { hover, selection: active.selection, warningRows: active.warningRows });
     geometry.current.frame = frame;
     if (stroke.current?.tool === 'select' && stroke.current.point) {
-      const start = stroke.current.start;
+      const start = stroke.current.start!;
       const end = stroke.current.point;
       const left = Math.min(start.x, end.x);
       const top = Math.min(start.y, end.y);
@@ -122,18 +181,18 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     }
     if (knit) drawRepeatOverlay(ctx, frame, active.tool);
     const columnUnit = drawing.type === 'color' && colorTechnique(drawing) === 'filet' ? '칸' : '코';
-    dimension.current.textContent = free ? drawing.marks.length + '개 기호' : drawing.width + columnUnit + ' × ' + drawing.height + '단';
-    status.current.textContent = active.tool === 'repeat'
+    dimension.current!.textContent = drawing.type === 'crochet' ? drawing.marks.length + '개 기호' : drawing.width + columnUnit + ' × ' + drawing.height + '단';
+    status.current!.textContent = active.tool === 'repeat'
       ? repeatSource.current ? '가장자리 손잡이를 끌어 선택 무늬를 반복하세요.' : '드래그해 반복할 칸을 선택하세요.'
       : invalid ? '이 기호에는 가로 ' + span + '칸이 필요합니다.'
       : active.tool === 'knit-color' && !cursor.current ? '칸을 칠하거나 Shift를 누르고 사각형 영역을 칠하세요.'
       : cursor.current && !free
-      ? (drawing.width - cursor.current.x) + columnUnit + ' · ' + (drawing.height - cursor.current.y) + '단'
+      ? (grid.width - cursor.current.x) + columnUnit + ' · ' + (grid.height - cursor.current.y) + '단'
       : free ? ({
         select: '드래그로 여러 기호를 선택하고 우클릭해 편집하세요.',
         motif: '캔버스를 눌러 모티프를 놓으세요.',
         erase: '캔버스에서 지울 기호를 누르세요.',
-      })[active.tool] || '캔버스를 눌러 기호를 놓으세요.' : '클릭하거나 드래그해 칸을 편집하세요.';
+      } as Record<string, string>)[active.tool] || '캔버스를 눌러 기호를 놓으세요.' : '클릭하거나 드래그해 칸을 편집하세요.';
   }
 
   useEffect(() => {
@@ -152,15 +211,15 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
 
   useLayoutEffect(() => {
     if (!activeJoinMenu) return;
-    const menu = joinMenuRef.current;
+    const menu = joinMenuRef.current!;
     const margin = 8;
     const { clientWidth, clientHeight } = document.documentElement;
     menu.style.left = Math.max(margin, Math.min(activeJoinMenu.x, clientWidth - menu.offsetWidth - margin)) + 'px';
     menu.style.top = Math.max(margin, Math.min(activeJoinMenu.y, clientHeight - menu.offsetHeight - margin)) + 'px';
-    menu.querySelector('button').focus({ preventScroll: true });
+    menu.querySelector('button')!.focus({ preventScroll: true });
 
     const dismiss = () => setJoinMenu(null);
-    const dismissOutside = event => { if (!menu.contains(event.target)) dismiss(); };
+    const dismissOutside = (event: PointerEvent) => { if (!menu.contains(event.target as Node)) dismiss(); };
     window.addEventListener('pointerdown', dismissOutside, true);
     window.addEventListener('scroll', dismiss, true);
     window.addEventListener('resize', dismiss);
@@ -194,14 +253,14 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     };
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(viewport.current);
+    observer.observe(viewport.current!);
     return () => observer.disconnect();
   }, [doc.width, doc.height, free, cellAspect, zoom]);
 
-  function pointAt(event, clamp = false) {
-    const { frame, width, height } = geometry.current || {};
-    if (!frame) return null;
-    const bounds = canvas.current.getBoundingClientRect();
+  function pointAt(event: { clientX: number; clientY: number }, clamp = false): BoardPoint | null {
+    const { frame, width, height } = geometry.current || ({} as Partial<BoardGeometry>);
+    if (!frame || width === undefined || height === undefined) return null;
+    const bounds = canvas.current!.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) * width / bounds.width - frame.x) / frame.stepX;
     const y = ((event.clientY - bounds.top) * height / bounds.height - frame.y) / frame.stepY;
     if (clamp) return {
@@ -215,7 +274,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       : { x: Math.max(0.48, Math.min(frame.width - 0.48, x)), y: Math.max(0.48, Math.min(frame.height - 0.48, y)) };
   }
 
-  function drawStroke(next) {
+  function drawStroke(next: BoardPoint | null) {
     const brush = stroke.current;
     if (!brush || !next) return;
     const previous = brush.point;
@@ -228,44 +287,45 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       return;
     }
     if (brush.area) {
-      brush.draft.knitColors = { ...brush.originalColors };
-      brush.edited = paintKnitArea(brush.draft, knitRect(brush.area, next), brush.symbol);
+      const painted = brush.draft as KnitDoc;
+      painted.knitColors = { ...brush.originalColors };
+      brush.edited = paintKnitArea(painted, knitRect(brush.area, next), brush.symbol);
       return;
     }
     if (free && previous && Math.hypot(next.x - previous.x, next.y - previous.y) < 0.59) return;
     const steps = previous && !free ? Math.max(Math.abs(next.x - previous.x), Math.abs(next.y - previous.y), 1) : 1;
     for (let i = 1; i <= steps; i++) {
       const point = steps === 1 ? next : {
-        x: Math.round(previous.x + (next.x - previous.x) * i / steps),
-        y: Math.round(previous.y + (next.y - previous.y) * i / steps),
+        x: Math.round(previous!.x + (next.x - previous!.x) * i / steps),
+        y: Math.round(previous!.y + (next.y - previous!.y) * i / steps),
       };
       if (brush.spans) {
         const width = knitSpan(brush.symbol);
         const anchors = brush.spans.get(point.y) || [];
-        if (point.x + width > brush.draft.width || anchors.some(x => Math.abs(x - point.x) < width)) continue;
+        if (point.x + width > (brush.draft as GridDoc).width || anchors.some(x => Math.abs(x - point.x) < width)) continue;
         anchors.push(point.x);
         brush.spans.set(point.y, anchors);
       }
-      if (putMark(brush.draft, point, brush.tool, brush.symbol, brush.custom)) brush.edited = true;
+      if (putMark(brush.draft!, point, brush.tool, brush.symbol, brush.custom)) brush.edited = true;
     }
     brush.point = next;
   }
 
-  function drawRepeatOverlay(ctx, frame, activeTool) {
+  function drawRepeatOverlay(ctx: CanvasRenderingContext2D, frame: ChartFrame, activeTool: string) {
     const box = repeatBox.current;
     if (!box) return;
     const gesture = stroke.current?.tool === 'repeat' ? stroke.current : null;
     const source = repeatSource.current;
     box.hidden = activeTool !== 'repeat' || !source;
-    if (!box.hidden) {
+    if (!box.hidden && source) {
       box.style.left = frame.x + source.left * frame.stepX + 'px';
       box.style.top = frame.y + source.top * frame.stepY + 'px';
       box.style.width = (source.right - source.left + 1) * frame.stepX + 'px';
       box.style.height = (source.bottom - source.top + 1) * frame.stepY + 'px';
     }
     if (activeTool !== 'repeat') return;
-    const target = gesture?.side ? knitRepeatTarget(source, gesture.side, gesture.point)
-      : gesture ? knitRect(gesture.start, gesture.point)
+    const target = gesture?.side ? knitRepeatTarget(source!, gesture.side, gesture.point!)
+      : gesture ? knitRect(gesture.start!, gesture.point!)
       : repeatAnchor.current && cursor.current ? knitRect(repeatAnchor.current, cursor.current) : null;
     if (!target) return;
     const { left, right, top, bottom } = target;
@@ -273,17 +333,17 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     ctx.fillStyle = '#45836b34';
     ctx.strokeStyle = '#315f4e';
     ctx.setLineDash([4, 3]);
-    const bounds = [frame.x + left * frame.stepX, frame.y + top * frame.stepY,
+    const bounds: [number, number, number, number] = [frame.x + left * frame.stepX, frame.y + top * frame.stepY,
       (right - left + 1) * frame.stepX, (bottom - top + 1) * frame.stepY];
     ctx.fillRect(...bounds);
     ctx.strokeRect(...bounds);
     ctx.restore();
   }
 
-  function applyRepeat(side, point) {
+  function applyRepeat(side: RepeatSide, point: Point) {
     const source = repeatSource.current;
     if (!source) return;
-    const draft = editDraft();
+    const draft = editDraft() as KnitDoc;
     const target = knitRepeatTarget(source, side, point);
     const result = repeatKnitArea(draft, source, target);
     if (result.error) onNotice(result.error);
@@ -293,22 +353,22 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     }
   }
 
-  function repeatOnce(side) {
+  function repeatOnce(side: RepeatSide) {
     const source = repeatSource.current;
     if (!source) return;
     const columns = source.right - source.left + 1;
     const rows = source.bottom - source.top + 1;
     const point = {
-      x: side === 'left' ? Math.max(0, source.left - columns) : Math.min(doc.width - 1, source.right + columns),
-      y: side === 'top' ? Math.max(0, source.top - rows) : Math.min(doc.height - 1, source.bottom + rows),
+      x: side === 'left' ? Math.max(0, source.left - columns) : Math.min((doc as KnitDoc).width - 1, source.right + columns),
+      y: side === 'top' ? Math.max(0, source.top - rows) : Math.min((doc as KnitDoc).height - 1, source.bottom + rows),
     };
     applyRepeat(side, point);
     redraw();
   }
 
-  function pickOrPlace(point) {
+  function pickOrPlace(point: BoardPoint) {
     if (tool === 'select') {
-      const index = nearestCrochetMark(doc, point, 0.48, protectedMarks(doc));
+      const index = nearestCrochetMark(doc as CrochetDoc, point, 0.48, protectedMarks(doc as CrochetDoc));
       if (index >= 0) onPick(index);
       return true;
     }
@@ -321,29 +381,30 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
 
   function editDraft() {
     const draft = structuredClone(doc);
-    if (free && draft.marks.some(mark => mark.round === undefined && mark.angle)) preserveLegacyRounds(draft);
+    if (draft.type === 'crochet' && draft.marks.some(mark => mark.round === undefined && mark.angle)) preserveLegacyRounds(draft);
     return draft;
   }
 
-  function finish(event) {
+  function finish(event: ReactPointerEvent) {
     const active = stroke.current;
     if (!active || active.pointer !== event.pointerId) return;
     stroke.current = null;
     if (active.tool === 'repeat') {
-      const point = pointAt(event, true) || active.point;
+      const point = (pointAt(event, true) || active.point)!;
       if (active.side) applyRepeat(active.side, point);
-      else repeatSource.current = includeWholeKnitSymbols(doc, knitRect(active.start, point));
+      else repeatSource.current = includeWholeKnitSymbols(doc as KnitDoc, knitRect(active.start!, point));
     } else if (active.tool === 'select' && (free || knit)) {
-      const point = (free ? pointAt(event) : pointAt(event, true)) || active.point;
-      const moved = Math.hypot(point.x - active.start.x, point.y - active.start.y) > 0.18;
+      const point = ((free ? pointAt(event) : pointAt(event, true)) || active.point)!;
+      const start = active.start!;
+      const moved = Math.hypot(point.x - start.x, point.y - start.y) > 0.18;
       if (moved) {
-        const left = Math.min(active.start.x, point.x);
-        const right = Math.max(active.start.x, point.x);
-        const top = Math.min(active.start.y, point.y);
-        const bottom = Math.max(active.start.y, point.y);
+        const left = Math.min(start.x, point.x);
+        const right = Math.max(start.x, point.x);
+        const top = Math.min(start.y, point.y);
+        const bottom = Math.max(start.y, point.y);
         const protectedIndices = free ? protectedMarks(doc) : null;
         const picked = free
-          ? doc.marks.flatMap((mark, index) => !protectedIndices.has(index) && mark.x >= left && mark.x <= right && mark.y >= top && mark.y <= bottom ? [index] : [])
+          ? doc.marks.flatMap((mark, index) => !protectedIndices!.has(index) && mark.x >= left && mark.x <= right && mark.y >= top && mark.y <= bottom ? [index] : [])
           : Array.from({ length: (Math.floor(bottom) - Math.floor(top) + 1) * (Math.floor(right) - Math.floor(left) + 1) }, (_, index) => {
             const columns = Math.floor(right) - Math.floor(left) + 1;
             return (Math.floor(top) + Math.floor(index / columns)) * doc.width + Math.floor(left) + index % columns;
@@ -355,8 +416,8 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
         else if (!active.additive) onSelect([], false);
       }
     } else if (active.edited) {
-      model.current.doc = active.draft;
-      onCommit(active.draft);
+      model.current.doc = active.draft!;
+      onCommit(active.draft!);
     }
     redraw();
   }
@@ -380,8 +441,8 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       const ys = selection.map(key => Math.floor(key / doc.width));
       const rect = includeWholeKnitSymbols(doc, { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
       const selectedCells = new Set(selection);
-      const items = [];
-      const colors = [];
+      const items: KnitClip['items'] = [];
+      const colors: KnitClip['colors'] = [];
       for (let y = rect.top; y <= rect.bottom; y++) for (let x = rect.left; x <= rect.right; x++) {
         const key = y * doc.width + x;
         const symbol = doc.cells[key];
@@ -401,15 +462,17 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       const protectedIndices = protectedMarks(doc);
       const indices = selection.filter(index => !protectedIndices.has(index) && doc.marks[index]);
       if (!indices.length) return false;
-      const joins = new Set(indices.map(index => doc.marks[index]?.joinId).filter(Boolean));
-      for (const index of indices.sort((a, b) => b - a)) draft.marks.splice(index, 1);
-      if (joins.size) clearCrochetJoins(draft.marks, joins);
+      const joins = new Set(indices.map(index => doc.marks[index]?.joinId).filter(Boolean) as string[]);
+      const { marks } = draft as CrochetDoc;
+      for (const index of indices.sort((a, b) => b - a)) marks.splice(index, 1);
+      if (joins.size) clearCrochetJoins(marks, joins);
     } else {
       for (const key of selection) {
         const x = key % doc.width;
         const y = Math.floor(key / doc.width);
-        putKnitSymbol(draft, { x, y }, null);
-        if (draft.knitColors) delete draft.knitColors[key];
+        putKnitSymbol(draft as KnitDoc, { x, y }, null);
+        const { knitColors } = draft as KnitDoc;
+        if (knitColors) delete knitColors[key];
       }
     }
     onSelect([], false);
@@ -421,31 +484,35 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
   function pasteSelectedMarks(duplicate = false) {
     if (!free && !knit) return false;
     if (duplicate && !copySelectedMarks()) return false;
-    if (!clipboard.current?.items?.length && !clipboard.current?.colors?.length) return false;
-    const selectedXs = selection.map(key => free ? doc.marks[key]?.x : key % doc.width).filter(Number.isFinite);
-    const selectedYs = selection.map(key => free ? doc.marks[key]?.y : Math.floor(key / doc.width)).filter(Number.isFinite);
-    const originX = selectedXs.length ? Math.min(...selectedXs) : Math.floor(doc.width / 2);
-    const originY = selectedYs.length ? Math.min(...selectedYs) : Math.floor(doc.height / 2);
+    const clip = clipboard.current;
+    if (!clip?.items?.length && !clip?.colors?.length) return false;
+    const width = doc.width as number;
+    const height = doc.height as number;
+    const selectedXs = selection.map(key => free ? doc.marks[key]?.x : key % doc.width).filter(Number.isFinite) as number[];
+    const selectedYs = selection.map(key => free ? doc.marks[key]?.y : Math.floor(key / doc.width)).filter(Number.isFinite) as number[];
+    const originX = selectedXs.length ? Math.min(...selectedXs) : Math.floor(width / 2);
+    const originY = selectedYs.length ? Math.min(...selectedYs) : Math.floor(height / 2);
     const offset = duplicate ? (free ? 0.5 : 1) : (free ? 0.75 : 1);
     const draft = editDraft();
-    if (free && clipboard.current.type === 'crochet') {
-      const start = draft.marks.length;
-      const pasted = clipboard.current.items.map(mark => ({ ...structuredClone(mark),
-        x: Math.max(0.48, Math.min(doc.width - 0.48, originX + mark.x + offset)),
-        y: Math.max(0.48, Math.min(doc.height - 0.48, originY + mark.y + offset)),
+    if (free && clip.type === 'crochet') {
+      const { marks } = draft as CrochetDoc;
+      const start = marks.length;
+      const pasted = clip.items.map(mark => ({ ...structuredClone(mark),
+        x: Math.max(0.48, Math.min(width - 0.48, originX + mark.x + offset)),
+        y: Math.max(0.48, Math.min(height - 0.48, originY + mark.y + offset)),
       }));
-      draft.marks.push(...pasted);
+      marks.push(...pasted);
       onSelect(pasted.map((_, index) => start + index), false);
-    } else if (knit && clipboard.current.type === 'knit') {
-      for (const item of clipboard.current.items) {
-        const x = Math.max(0, Math.min(doc.width - 1, originX + item.x + offset));
-        const y = Math.max(0, Math.min(doc.height - 1, originY + item.y + offset));
-        putKnitSymbol(draft, { x, y }, item.symbol);
+    } else if (knit && clip.type === 'knit') {
+      for (const item of clip.items) {
+        const x = Math.max(0, Math.min(width - 1, originX + item.x + offset));
+        const y = Math.max(0, Math.min(height - 1, originY + item.y + offset));
+        putKnitSymbol(draft as KnitDoc, { x, y }, item.symbol);
       }
-      for (const item of clipboard.current.colors) {
-        const x = Math.max(0, Math.min(doc.width - 1, originX + item.x + offset));
-        const y = Math.max(0, Math.min(doc.height - 1, originY + item.y + offset));
-        paintKnitArea(draft, knitRect({ x, y }, { x, y }), item.color);
+      for (const item of clip.colors) {
+        const x = Math.max(0, Math.min(width - 1, originX + item.x + offset));
+        const y = Math.max(0, Math.min(height - 1, originY + item.y + offset));
+        paintKnitArea(draft as KnitDoc, knitRect({ x, y }, { x, y }), item.color);
       }
     } else return false;
     model.current.doc = draft;
@@ -453,12 +520,12 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     return true;
   }
 
-  function transformKnitSelection(action) {
+  function transformKnitSelection(action: string) {
     if (!knit || !selection.length) return false;
     const xs = selection.map(key => key % doc.width);
     const ys = selection.map(key => Math.floor(key / doc.width));
     const rect = includeWholeKnitSymbols(doc, { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) });
-    const draft = editDraft();
+    const draft = editDraft() as KnitDoc;
     if (action === 'toggle') {
       let changed = false;
       for (const key of selection) {
@@ -468,8 +535,8 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       }
       if (!changed) return false;
     } else {
-      const symbols = [];
-      const colors = [];
+      const symbols: { x: number; y: number; symbol: string; span: number }[] = [];
+      const colors: KnitClip['colors'] = [];
       for (let y = rect.top; y <= rect.bottom; y++) for (let x = rect.left; x <= rect.right; x++) {
         const key = y * doc.width + x;
         if (draft.cells[key]) symbols.push({ x, y, symbol: draft.cells[key], span: knitSpan(draft.cells[key]) });
@@ -497,20 +564,20 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     return true;
   }
 
-  function runContextAction(action) {
+  function runContextAction(action: string) {
     setJoinMenu(null);
     if (action === 'copy') copySelectedMarks();
     else if (action === 'cut') { if (copySelectedMarks()) deleteSelectedMarks(); }
     else if (action === 'duplicate') pasteSelectedMarks(true);
     else if (action === 'paste') pasteSelectedMarks(false);
     else if (action === 'delete') deleteSelectedMarks();
-    else if (action === 'inc' || action === 'dec') onJoin(action);
-    else if (action === 'unlink') onJoin(null);
+    else if (action === 'inc' || action === 'dec') onJoin!(action);
+    else if (action === 'unlink') onJoin!(null);
     else if (['flipX', 'flipY', 'rotate', 'toggle'].includes(action)) transformKnitSelection(action);
-    canvas.current.focus({ preventScroll: true });
+    canvas.current!.focus({ preventScroll: true });
   }
 
-  function onContextMenu(event) {
+  function onContextMenu(event: ReactMouseEvent) {
     if ((!free && !knit) || tool !== 'select' || !selection.length) return;
     const point = pointAt(event);
     const index = !point ? -1 : free ? nearestCrochetMark(doc, point, 0.48, protectedMarks(doc)) : point.y * doc.width + point.x;
@@ -521,10 +588,10 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
 
   function closeJoinMenu() {
     setJoinMenu(null);
-    canvas.current.focus({ preventScroll: true });
+    canvas.current!.focus({ preventScroll: true });
   }
 
-  function onJoinMenuKeyDown(event) {
+  function onJoinMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
       event.preventDefault();
       closeJoinMenu();
@@ -533,8 +600,8 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const items = [...event.currentTarget.querySelectorAll('button')];
-    const index = items.indexOf(event.target);
-    const next = {
+    const index = items.indexOf(event.target as HTMLButtonElement);
+    const next: Record<string, number> = {
       Home: 0,
       End: items.length - 1,
       ArrowUp: (index - 1 + items.length) % items.length,
@@ -543,7 +610,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     items[next[event.key]].focus({ preventScroll: true });
   }
 
-  function onKeyDown(event) {
+  function onKeyDown(event: ReactKeyboardEvent<HTMLCanvasElement>) {
     const frame = geometry.current?.frame;
     if (!frame) return;
     if (event.key === 'Escape') {
@@ -561,8 +628,8 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     }
     if ((free || knit) && tool === 'select' && selection.length && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       event.preventDefault();
-      const { width, height } = geometry.current;
-      const bounds = canvas.current.getBoundingClientRect();
+      const { width, height } = geometry.current!;
+      const bounds = canvas.current!.getBoundingClientRect();
       const mark = free ? doc.marks[selection[0]] : { x: selection[0] % doc.width, y: Math.floor(selection[0] / doc.width) };
       setJoinMenu({
         x: bounds.left + (frame.x + mark.x * frame.stepX) * bounds.width / width,
@@ -623,7 +690,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
       if (!erase && free && pickOrPlace(point)) return;
       if (tool === 'repeat') {
         if (!erase && repeatAnchor.current) {
-          repeatSource.current = includeWholeKnitSymbols(doc, knitRect(repeatAnchor.current, point));
+          repeatSource.current = includeWholeKnitSymbols(doc as KnitDoc, knitRect(repeatAnchor.current, point));
           repeatAnchor.current = null;
         } else if (!erase) {
           repeatSource.current = null;
@@ -642,7 +709,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
     redraw();
   }
 
-  const stepZoom = delta => setZoom(value => zoomLevels[Math.max(0, Math.min(zoomLevels.length - 1, zoomLevels.indexOf(value) + delta))]);
+  const stepZoom = (delta: number) => setZoom(value => zoomLevels[Math.max(0, Math.min(zoomLevels.length - 1, zoomLevels.indexOf(value) + delta))]);
   const linkedSelection = free && selection.some(index => doc.marks[index]?.joinId);
   const contextItems = [
     ['copy', '복사'], ['cut', '잘라내기'], ['duplicate', '복제'],
@@ -687,16 +754,16 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
               const point = pointAt(event);
               if (!point) return;
               event.preventDefault();
-              canvas.current.focus({ preventScroll: true });
+              canvas.current!.focus({ preventScroll: true });
               if ((free || knit) && tool === 'select') {
-                canvas.current.setPointerCapture(event.pointerId);
+                canvas.current!.setPointerCapture(event.pointerId);
                 cursor.current = point;
                 stroke.current = { tool: 'select', start: point, point, pointer: event.pointerId, additive: event.shiftKey };
                 redraw();
                 return;
               }
               if (free && pickOrPlace(point)) return;
-              canvas.current.setPointerCapture(event.pointerId);
+              canvas.current!.setPointerCapture(event.pointerId);
               cursor.current = point;
               if (tool === 'repeat') {
                 repeatSource.current = null;
@@ -707,7 +774,7 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
               }
               const area = tool === 'knit-color' && event.shiftKey ? point : null;
               stroke.current = { draft: editDraft(), point: null, edited: false, pointer: event.pointerId, tool, custom,
-                symbol: tool === 'knit-color' ? knitPaint : symbol, area, originalColors: area ? doc.knitColors : null,
+                symbol: tool === 'knit-color' ? knitPaint : symbol, area, originalColors: area ? (doc as KnitDoc).knitColors : null,
                 spans: knit && tool === 'brush' && knitSpan(symbol) > 1 ? new Map() : null };
               drawStroke(point);
               redraw();
@@ -724,12 +791,12 @@ export default function ChartBoard({ doc, tool, symbol, custom, selection, canJo
           {knit && <div className="knit-repeat-box" ref={repeatBox} hidden>
             {Object.entries(repeatDirections).map(([side, label]) => <button key={side} type="button" data-side={side}
               className="knit-repeat-handle" aria-label={label + '으로 반복'} title={label + '으로 끌어 반복'}
-              onClick={event => { if (event.detail === 0) repeatOnce(side); }}
+              onClick={event => { if (event.detail === 0) repeatOnce(side as RepeatSide); }}
               onPointerDown={event => {
                 if (event.button !== 0 || stroke.current || !repeatSource.current) return;
                 event.preventDefault();
-                canvas.current.setPointerCapture(event.pointerId);
-                stroke.current = { tool: 'repeat', side, point: pointAt(event, true), pointer: event.pointerId };
+                canvas.current!.setPointerCapture(event.pointerId);
+                stroke.current = { tool: 'repeat', side: side as RepeatSide, point: pointAt(event, true), pointer: event.pointerId };
               }} />)}
           </div>}
           </div>

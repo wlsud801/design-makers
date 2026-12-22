@@ -1,36 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { createTranslatedPaper, PAPER_LANGUAGES, paperTextBlocks, translatePaper } from '../lib/paper-translation';
+import type { PaperTranslation as TranslationDraft, PaperTranslator } from '../lib/paper-translation';
+import type { PaperDoc } from '../lib/types';
 
-const cannotTranslate = {
+interface LanguagePair { sourceLanguage: string; targetLanguage: string }
+interface TranslatorApi {
+  availability(options: LanguagePair): Promise<string>;
+  create(options: LanguagePair & { signal: AbortSignal; monitor(monitor: EventTarget): void }): Promise<PaperTranslator & { destroy(): void }>;
+}
+interface PaperTranslationProps {
+  doc: PaperDoc;
+  onSave: (paper: PaperDoc) => void;
+  onCancel: () => void;
+}
+const translatorApi = () => (globalThis as { Translator?: TranslatorApi }).Translator;
+
+const cannotTranslate: Record<string, string> = {
   unsupported: '이 브라우저에서 자동 번역을 사용할 수 없습니다. 번역을 지원하는 Chrome에서 열어 보세요.',
   unavailable: '이 기기에서 선택한 언어 조합의 자동 번역을 사용할 수 없습니다.',
   failed: '번역 언어를 확인하지 못했습니다. 잠시 후 다시 확인해 주세요.',
 };
 
-function translationError(error) {
+function translationError(error: Error) {
   if (error.name === 'NetworkError') return '언어 팩을 받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.';
   if (error.name === 'NotSupportedError') return cannotTranslate.unavailable;
   if (error.name === 'NotAllowedError') return '브라우저가 언어 팩을 차단했습니다. 브라우저 설정을 확인하거나 번역문을 직접 입력하세요.';
   return '페이퍼를 번역하지 못했습니다. 다시 시도하거나 번역문을 직접 입력하세요.';
 }
 
-export default function PaperTranslation({ doc, onSave, onCancel }) {
-  const originalLanguage = Object.hasOwn(PAPER_LANGUAGES, doc.language) ? doc.language : 'ko';
+export default function PaperTranslation({ doc, onSave, onCancel }: PaperTranslationProps) {
+  const originalLanguage = doc.language !== undefined && Object.hasOwn(PAPER_LANGUAGES, doc.language) ? doc.language : 'ko';
   const [source, setSource] = useState(originalLanguage);
   const [target, setTarget] = useState(originalLanguage === 'ko' ? 'en' : 'ko');
-  const [availability, setAvailability] = useState(null);
+  const [availability, setAvailability] = useState<{ pair: string; state: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [result, setResult] = useState(null);
-  const active = useRef(null);
+  const [result, setResult] = useState<TranslationDraft | null>(null);
+  const active = useRef<AbortController | null>(null);
   const sourceTexts = paperTextBlocks(doc);
   const pair = source + '/' + target;
   const ready = availability?.pair === pair ? availability.state : 'checking';
 
   useEffect(() => {
     let mounted = true;
-    const api = globalThis.Translator;
+    const api = translatorApi();
     if (typeof api?.availability !== 'function' || typeof api?.create !== 'function') {
       setAvailability({ pair, state: 'unsupported' });
     } else {
@@ -44,7 +59,7 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
 
   useEffect(() => () => active.current?.abort(), []);
 
-  function selectLanguage(field, value) {
+  function selectLanguage(field: 'source' | 'target', value: string) {
     if (field === 'source') {
       setSource(value);
       if (value === target) setTarget(source);
@@ -62,13 +77,13 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
     setStatus('번역을 준비하고 있습니다.');
     let translator;
     try {
-      translator = await globalThis.Translator.create({
+      translator = await translatorApi()!.create({
         sourceLanguage: source,
         targetLanguage: target,
         signal,
         monitor(monitor) {
           monitor.addEventListener('downloadprogress', event => {
-            if (!signal.aborted) setStatus('언어 팩 받는 중 · ' + Math.round(event.loaded * 100) + '%');
+            if (!signal.aborted) setStatus('언어 팩 받는 중 · ' + Math.round((event as ProgressEvent).loaded * 100) + '%');
           });
         },
       });
@@ -77,7 +92,7 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
       });
       if (!signal.aborted) setResult(translated);
     } catch (failure) {
-      if (!signal.aborted) setError(translationError(failure));
+      if (!signal.aborted) setError(translationError(failure as Error));
     } finally {
       if (!signal.aborted) translator?.destroy();
       if (active.current === controller) {
@@ -95,11 +110,11 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
     setError('');
   }
 
-  function save(event) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const translated = createTranslatedPaper(doc, result, target);
+    const translated = createTranslatedPaper(doc, result!, target);
     if (translated.error) { setError(translated.error); return; }
-    onSave(translated.paper);
+    onSave(translated.paper!);
   }
 
   const languageOptions = Object.entries(PAPER_LANGUAGES);
@@ -125,7 +140,7 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
         <label>번역 제목<input value={result.title} lang={target} onChange={event => {
           const title = event.currentTarget.value;
           setError('');
-          setResult(current => ({ ...current, title }));
+          setResult(current => ({ ...current!, title }));
         }} /></label>
       </div>
       {sourceTexts.map(({ block, number }) => <div className="paper-translation-pair" key={block.id}>
@@ -134,7 +149,7 @@ export default function PaperTranslation({ doc, onSave, onCancel }) {
           <textarea lang={target} rows={4} value={result.blocks[block.id] ?? block.text} onChange={event => {
             const text = event.currentTarget.value;
             setError('');
-            setResult(current => ({ ...current, blocks: { ...current.blocks, [block.id]: text } }));
+            setResult(current => ({ ...current!, blocks: { ...current!.blocks, [block.id]: text } }));
           }} />
         </label>
       </div>)}

@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import Icon from './icon';
 
-export function IconButton({ label, icon, ...props }) {
+export function IconButton({ label, icon, ...props }: { label: string; icon: string } & ComponentProps<'button'>) {
   return (
     <button type="button" className="icon-button" title={label} aria-label={label} {...props}>
       <Icon name={icon} size={17} />
@@ -9,10 +10,17 @@ export function IconButton({ label, icon, ...props }) {
   );
 }
 
-export function Dialog({ dialogRef, title, onClose, children }) {
+interface DialogProps {
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  title?: string;
+  onClose: () => void;
+  children?: ReactNode;
+}
+
+export function Dialog({ dialogRef, title, onClose, children }: DialogProps) {
   const open = Boolean(title);
   useEffect(() => {
-    const element = dialogRef.current;
+    const element = dialogRef.current!;
     if (open && !element.open) element.showModal();
     if (!open && element.open) element.close();
   }, [dialogRef, open]);
@@ -30,7 +38,15 @@ export function Dialog({ dialogRef, title, onClose, children }) {
   );
 }
 
-export function Choice({ icon, label, onClick, tail = 'right', danger = false }) {
+interface ChoiceProps {
+  icon: string;
+  label: string;
+  onClick: () => void;
+  tail?: string;
+  danger?: boolean;
+}
+
+export function Choice({ icon, label, onClick, tail = 'right', danger = false }: ChoiceProps) {
   return (
     <button type="button" className={'choice' + (danger ? ' danger' : '')} onClick={onClick}>
       <span className="choice-icon"><Icon name={icon} /></span>

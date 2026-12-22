@@ -1,10 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
 import { symbolInk } from '../lib/chart';
 import { crochetRows } from '../lib/crochet-edit';
 import { IconButton } from './controls';
 import Icon from './icon';
+import type { CrochetDoc, CrochetMotif, CrochetNumbers, LayerState, LibrarySymbol, Point, SymbolPath } from '../lib/types';
 
-export function CrochetTools({ doc, editing }) {
+export type JoinType = 'inc' | 'dec' | null;
+export interface CrochetEditing {
+  selection: number[];
+  customSymbols: LibrarySymbol[];
+  motifs: CrochetMotif[];
+  activeMotif?: CrochetMotif;
+  canJoin: boolean;
+  canUnlink: boolean;
+  startSelection: () => void;
+  selectLayer: (indices: number[]) => void;
+  clearSelection: () => void;
+  join: (type: JoinType) => void;
+  pickMotif: (id: string) => void;
+  newMotif: () => void;
+  newSymbol: () => void;
+  openTemplates: () => void;
+  setLayer: (id: string, flag: keyof LayerState, value: boolean) => void;
+  setNumbers: (patch: CrochetNumbers) => void;
+}
+interface CustomSymbolFormProps {
+  onSave: (name: string, paths: SymbolPath[]) => void;
+  onCancel: () => void;
+}
+
+export function CrochetTools({ doc, editing }: { doc: CrochetDoc; editing: CrochetEditing }) {
   const rows = crochetRows(doc);
   const numbers = doc.crochetNumbers;
   return <>
@@ -76,19 +102,19 @@ export function CrochetTools({ doc, editing }) {
 }
 
 const drawingTools = { pen: '펜', line: '선', circle: '원' };
-const distance = (start, end) => Math.hypot(end.x - start.x, end.y - start.y);
+const distance = (start: Point, end: Point) => Math.hypot(end.x - start.x, end.y - start.y);
 
-export function CustomSymbolForm({ onSave, onCancel }) {
+export function CustomSymbolForm({ onSave, onCancel }: CustomSymbolFormProps) {
   const [name, setName] = useState('');
-  const [kind, setKind] = useState('pen');
-  const [paths, setPaths] = useState([]);
-  const canvas = useRef(null);
-  const draft = useRef(null);
+  const [kind, setKind] = useState<SymbolPath['kind']>('pen');
+  const [paths, setPaths] = useState<SymbolPath[]>([]);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const draft = useRef<{ pointer: number; path: SymbolPath } | null>(null);
 
   function draw() {
     const board = canvas.current;
     if (!board) return;
-    const ctx = board.getContext('2d');
+    const ctx = board.getContext('2d')!;
     ctx.clearRect(0, 0, board.width, board.height);
     const mid = board.width / 2;
     ctx.strokeStyle = '#dde6dd';
@@ -104,19 +130,19 @@ export function CustomSymbolForm({ onSave, onCancel }) {
 
   useEffect(draw);
 
-  function point(event) {
-    const box = canvas.current.getBoundingClientRect();
-    const limit = value => Math.min(0.44, Math.max(-0.44, value));
+  function point(event: PointerEvent) {
+    const box = canvas.current!.getBoundingClientRect();
+    const limit = (value: number) => Math.min(0.44, Math.max(-0.44, value));
     return { x: limit((event.clientX - box.left) / box.width - 0.5), y: limit((event.clientY - box.top) / box.height - 0.5) };
   }
 
-  function move(event) {
+  function move(event: PointerEvent) {
     const current = draft.current;
     if (!current || current.pointer !== event.pointerId) return;
     const next = point(event);
     const { kind: mode, points } = current.path;
     if (mode === 'pen') {
-      if (distance(points.at(-1), next) > 0.006 && points.length < 600) points.push(next);
+      if (distance(points.at(-1)!, next) > 0.006 && points.length < 600) points.push(next);
     } else if (mode === 'line') points[1] = next;
     else {
       const start = points[0];
@@ -134,13 +160,13 @@ export function CustomSymbolForm({ onSave, onCancel }) {
     <label>기호 이름<input required maxLength={24} value={name} onChange={event => setName(event.target.value)} /></label>
     <div className="crochet-actions" aria-label="그리기 도구">
       {Object.entries(drawingTools).map(([value, label]) => <button type="button" key={value} className="soft-button"
-        aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}
+        aria-pressed={kind === value} onClick={() => setKind(value as SymbolPath['kind'])}>{label}</button>)}
       <IconButton label="마지막 획 취소" icon="undo" disabled={!paths.length} onClick={() => setPaths(items => items.slice(0, -1))} />
     </div>
     <canvas className="custom-symbol-board" ref={canvas} width={240} height={240} aria-label="사용자 기호 그리기 영역"
       onPointerDown={event => {
         if (event.button !== 0 || draft.current || paths.length >= 40) return;
-        canvas.current.setPointerCapture(event.pointerId);
+        canvas.current!.setPointerCapture(event.pointerId);
         draft.current = { pointer: event.pointerId, path: { kind, points: [point(event)] } };
         draw();
       }}
@@ -150,7 +176,7 @@ export function CustomSymbolForm({ onSave, onCancel }) {
         move(event);
         const { path } = draft.current;
         draft.current = null;
-        if (path.kind === 'pen' || (path.points.length > 1 && distance(...path.points) > 0.01)) {
+        if (path.kind === 'pen' || (path.points.length > 1 && distance(path.points[0], path.points[1]) > 0.01)) {
           setPaths(items => [...items, path]);
         } else draw();
       }}
@@ -167,7 +193,7 @@ export function CustomSymbolForm({ onSave, onCancel }) {
   </form>;
 }
 
-export function MotifNameForm({ onSave, onCancel }) {
+export function MotifNameForm({ onSave, onCancel }: { onSave: (name: string) => void; onCancel: () => void }) {
   return <form className="crochet-form" onSubmit={event => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get('name')).trim();

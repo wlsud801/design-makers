@@ -1,6 +1,16 @@
+import type { WrittenPatternResult } from '../lib/written-pattern';
+import type { Doc, ReadingMode } from '../lib/types';
 import Icon from './icon';
 
-export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper, onCopy }) {
+interface WrittenPatternProps {
+  doc: Doc;
+  pattern: WrittenPatternResult;
+  onReadingChange: (value: ReadingMode) => void;
+  onPaper: () => void;
+  onCopy?: () => void;
+}
+
+export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper, onCopy }: WrittenPatternProps) {
   const color = doc.type === 'color';
   const knittingCounts = pattern.knittingCounts;
   const mismatchCount = knittingCounts?.mismatches.length;
@@ -11,7 +21,7 @@ export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper,
           <h2 id="written-pattern-title">{color ? '단별 배색 순서' : '단별 뜨는 법'}</h2>
           {pattern.readingMode && <label className="written-pattern-mode">
             <span>읽는 방식</span>
-            <select value={pattern.readingMode} onChange={event => onReadingChange(event.target.value)}>
+            <select value={pattern.readingMode} onChange={event => onReadingChange(event.target.value as ReadingMode)}>
               <option value="flat">왕복뜨기</option>
               <option value="round">원형뜨기</option>
             </select>
@@ -26,7 +36,7 @@ export default function WrittenPattern({ doc, pattern, onReadingChange, onPaper,
           </button>
         </div>
       </div>
-      {knittingCounts && pattern.rows.length > 0 && <details className="knit-counts" open={mismatchCount > 0 ? true : undefined}>
+      {knittingCounts && pattern.rows.length > 0 && <details className="knit-counts" open={(mismatchCount ?? 0) > 0 ? true : undefined}>
         <summary>코 수 확인 <span>{mismatchCount ? '불일치 ' + mismatchCount + '단' : knittingCounts.comparisons ? '불일치 없음' : '비교할 단 없음'}</span></summary>
         <p>연속으로 채운 두 단을 비교합니다. 뜨지 않는 칸에는 ‘코 없음’ 기호를 넣으세요.</p>
         {Object.entries(knittingCounts.counts).length > 0 && <ul>

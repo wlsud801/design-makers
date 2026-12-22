@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { aiFileLimit, chartEditContext, importChartText, localInstruction, proposeChartEdit, readChartExchange } from '../lib/pattern-ai';
 import { crochetRows } from '../lib/crochet-edit';
 import { writtenPattern } from '../lib/written-pattern';
+import type { ChartEditTarget, ChartResult, PatternChart } from '../lib/pattern-ai';
+import type { PatternChartType } from '../lib/pattern-import';
+import type { ReadingMode } from '../lib/types';
 
-async function requestAI(form, signal) {
+interface Proposal { chart: PatternChart; warning?: string }
+interface PreviewProps {
+  chart: PatternChart;
+  warning?: string;
+  onApply: () => void;
+  label: string;
+}
+
+async function requestAI(form: FormData, signal: AbortSignal): Promise<{ text: string; warning?: string }> {
   const token = String(form.get('token') || '').trim();
   form.delete('token');
   const response = await fetch('/api/pattern-ai', {
@@ -14,24 +26,24 @@ async function requestAI(form, signal) {
   return result;
 }
 
-function Preview({ chart, warning, onApply, label }) {
+function Preview({ chart, warning, onApply, label }: PreviewProps) {
   const pattern = writtenPattern(chart);
   return <div className="assistant-preview">
     <strong>변환 결과</strong>
     {warning && <p>{warning}</p>}
-    <ol>{pattern.rows.map(row => <li key={row.label}>{row.label} · {row.steps.join(', ')}</li>)}</ol>
+    <ol>{pattern!.rows.map(row => <li key={row.label}>{row.label} · {row.steps.join(', ')}</li>)}</ol>
     <button type="button" className="primary-button" onClick={onApply}>{label}</button>
   </div>;
 }
 
 function useProposal() {
-  const [proposal, setProposal] = useState(null);
+  const [proposal, setProposal] = useState<Proposal | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const pending = useRef(null);
+  const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   function reset() { setProposal(null); setMessage(''); }
-  async function preview(build) {
+  async function preview(build: (signal: AbortSignal) => Promise<Proposal>) {
     pending.current?.abort();
     const controller = new AbortController();
     const { signal } = controller;
@@ -42,7 +54,7 @@ function useProposal() {
       const next = await build(signal);
       if (!signal.aborted) setProposal(next);
     } catch (error) {
-      if (!signal.aborted) setMessage(error.message);
+      if (!signal.aborted) setMessage((error as Error).message);
     } finally {
       if (!signal.aborted) { pending.current = null; setBusy(false); }
     }
@@ -58,20 +70,20 @@ function TokenField() {
   </details>;
 }
 
-export function PatternFileForm({ initialType, onImport }) {
+export function PatternFileForm({ initialType, onImport }: { initialType?: string; onImport: (chart: PatternChart) => void }) {
   const [useAI, setUseAI] = useState(false);
   const { proposal, message, busy, reset, preview } = useProposal();
-  async function submit(event) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const file = form.get('file');
-    const type = form.get('type');
-    const mode = form.get('mode');
+    const file = form.get('file') as File | null;
+    const type = form.get('type') as PatternChartType;
+    const mode = form.get('mode') as 'auto' | ReadingMode;
     await preview(async signal => {
       if (!file?.size || file.size > aiFileLimit) throw new Error('5MB 이하의 도안 파일을 선택하세요.');
       if (/\.json$/iu.test(file.name)) {
         const result = readChartExchange(await file.text());
-        if (result.error) throw new Error(result.error);
+        if (!result.chart) throw new Error(result.error);
         return result;
       }
       form.set('task', 'import');
@@ -89,7 +101,7 @@ export function PatternFileForm({ initialType, onImport }) {
       }
       const remote = await requestAI(form, AbortSignal.any([signal, AbortSignal.timeout(95000)]));
       const result = importChartText(remote.text, type, mode);
-      if (result.error) throw new Error(result.error);
+      if (!result.chart) throw new Error(result.error);
       return { ...result, warning: remote.warning };
     });
   }
@@ -112,28 +124,28 @@ export function PatternFileForm({ initialType, onImport }) {
   </form>;
 }
 
-export function ChartAssistant({ doc, onApply }) {
+export function ChartAssistant({ doc, onApply }: { doc: PatternChart; onApply: (original: PatternChart, next: PatternChart) => void }) {
   const rows = doc.type === 'crochet' ? crochetRows(doc) : [];
   const defaultRow = rows[0]?.number || 1;
   const [useAI, setUseAI] = useState(false);
   const { proposal, message, busy, reset, preview } = useProposal();
-  async function submit(event) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const target = { row: Number(form.get('row')), from: Number(form.get('from')), to: Number(form.get('to')), mode: form.get('mode') };
+    const target: ChartEditTarget = { row: Number(form.get('row')), from: Number(form.get('from')), to: Number(form.get('to')), mode: form.get('mode') as string };
     const prompt = String(form.get('prompt')).trim();
     await preview(async signal => {
       const instruction = localInstruction(prompt, target.row);
-      const local = instruction ? proposeChartEdit(doc, target, instruction) : { error: '입력한 단 번호와 선택한 단을 확인하세요.' };
+      const local: ChartResult = instruction ? proposeChartEdit(doc, target, instruction) : { error: '입력한 단 번호와 선택한 단을 확인하세요.' };
       if (local.chart) return local;
       if (!useAI) throw new Error(local.error);
       form.set('task', 'edit');
       form.set('type', doc.type);
-      form.set('text', JSON.stringify({ prompt, target, readingMode: doc.knitReading || 'flat' }));
+      form.set('text', JSON.stringify({ prompt, target, readingMode: ('knitReading' in doc && doc.knitReading) || 'flat' }));
       form.set('context', chartEditContext(doc, target));
       const remote = await requestAI(form, AbortSignal.any([signal, AbortSignal.timeout(95000)]));
       const result = proposeChartEdit(doc, target, remote.text);
-      if (result.error) throw new Error(result.error);
+      if (!result.chart) throw new Error(result.error);
       return { ...result, warning: remote.warning };
     });
   }

@@ -1,19 +1,28 @@
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { importWrittenPattern } from '../lib/pattern-import';
+import type { ImportError, PatternChartType } from '../lib/pattern-import';
+import type { CrochetDoc, KnitDoc, ReadingMode } from '../lib/types';
 import Icon from './icon';
+
+interface PatternImportFormProps {
+  initialType?: string;
+  onImport: (doc: KnitDoc | CrochetDoc) => void;
+  onCancel: () => void;
+}
 
 const EXAMPLES = {
   knit: '1단: 겉뜨기 2코, 안뜨기 2코\n2단: [안뜨기, 겉뜨기] 2회',
   crochet: '원형 1단: 사슬뜨기 6코\n원형 2단: [짧은뜨기, 늘림] 3회',
 };
 
-export default function PatternImportForm({ initialType, onImport, onCancel }) {
-  const [type, setType] = useState(initialType === 'crochet' ? 'crochet' : 'knit');
-  const [mode, setMode] = useState('auto');
+export default function PatternImportForm({ initialType, onImport, onCancel }: PatternImportFormProps) {
+  const [type, setType] = useState<PatternChartType>(initialType === 'crochet' ? 'crochet' : 'knit');
+  const [mode, setMode] = useState<'auto' | ReadingMode>('auto');
   const [text, setText] = useState('');
-  const [errors, setErrors] = useState([]);
+  const [errors, setErrors] = useState<ImportError[]>([]);
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const result = importWrittenPattern(text, { type, mode });
     if (result.doc) onImport(result.doc);
@@ -23,11 +32,11 @@ export default function PatternImportForm({ initialType, onImport, onCancel }) {
   return (
     <form className="pattern-import-form" onSubmit={submit}>
       <div className="pattern-import-options">
-        <label>도안 종류<select value={type} onChange={event => { setType(event.target.value); setMode('auto'); setErrors([]); }}>
+        <label>도안 종류<select value={type} onChange={event => { setType(event.target.value as PatternChartType); setMode('auto'); setErrors([]); }}>
           <option value="knit">대바늘</option>
           <option value="crochet">코바늘</option>
         </select></label>
-        <label>뜨기 방식<select value={mode} onChange={event => { setMode(event.target.value); setErrors([]); }}>
+        <label>뜨기 방식<select value={mode} onChange={event => { setMode(event.target.value as 'auto' | ReadingMode); setErrors([]); }}>
           <option value="auto">자동</option>
           <option value="flat">{type === 'knit' ? '왕복뜨기' : '평면뜨기'}</option>
           <option value="round">원형뜨기</option>

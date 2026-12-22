@@ -1,16 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { draftGarment, fits, garmentShapes, measurementFields, necklines, sizePresets } from '../lib/apparel';
 import { IconButton } from './controls';
+import type { ApparelLayer, ApparelSettings, Fit, GarmentPiece, GarmentShape, Measurements, Neckline } from '../lib/apparel';
+import type { ApparelDoc } from '../lib/types';
 
-const values = number => Number(number.toFixed(1));
+interface NumberFieldProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (number: number) => void;
+  unit?: string;
+}
+interface ApparelEditorProps {
+  doc: ApparelDoc;
+  onChange: (settings: ApparelSettings) => void;
+  onVersion: () => void;
+  onRestore: (settings: ApparelSettings) => void;
+  onPreview?: () => void;
+  undo: () => void;
+  redo: () => void;
+  hasUndo: boolean;
+  hasRedo: boolean;
+}
+
+const values = (number: number) => Number(number.toFixed(1));
 const sizeLabels = { chest: '가슴 여유 조정', armhole: '진동 여유 조정', arm: '위팔 여유 조정' };
 
-function GarmentCanvas({ pieces, layers, view }) {
-  const ref = useRef(null);
+function GarmentCanvas({ pieces, layers, view }: { pieces: GarmentPiece[]; layers: ApparelLayer[]; view: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const canvas = ref.current;
-    const ctx = canvas.getContext('2d');
-    const visible = layers.filter(layer => !layer.hidden).map(layer => ({ layer, piece: pieces.find(piece => piece.id === layer.id) })).filter(item => item.piece);
+    const canvas = ref.current!;
+    const ctx = canvas.getContext('2d')!;
+    const visible = layers.filter(layer => !layer.hidden).flatMap(layer => {
+      const piece = pieces.find(item => item.id === layer.id);
+      return piece ? [{ layer, piece }] : [];
+    });
     ctx.fillStyle = '#fffef9';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!visible.length) return;
@@ -24,7 +49,7 @@ function GarmentCanvas({ pieces, layers, view }) {
       if (layer.flip) { ctx.translate(piece.width * scale, 0); ctx.scale(-1, 1); }
       ctx.strokeStyle = layer.color;
       ctx.fillStyle = layer.color + '60';
-      const draw = (x, y) => [x * scale, y * scale];
+      const draw = (x: number, y: number): [number, number] => [x * scale, y * scale];
       if (view === 'chart') {
         const xScale = piece.width * scale / Math.max(1, piece.stitches);
         const yScale = piece.height * scale / piece.rows;
@@ -64,33 +89,33 @@ function GarmentCanvas({ pieces, layers, view }) {
   return <canvas ref={ref} width={920} height={570} aria-label={view === 'chart' ? '부위별 뜨개 차트' : '앞판, 뒤판, 소매 제도'} />;
 }
 
-function NumberField({ label, value, min, max, onChange, unit = 'cm' }) {
+function NumberField({ label, value, min, max, onChange, unit = 'cm' }: NumberFieldProps) {
   return <label>{label} ({unit})<input type="number" min={min} max={max} step="any" defaultValue={value}
     key={value} onBlur={event => {
-      if (event.currentTarget.value === '') { event.currentTarget.value = value; return; }
+      if (event.currentTarget.value === '') { event.currentTarget.value = String(value); return; }
       const number = event.currentTarget.valueAsNumber;
       if (Number.isFinite(number) && number >= min && number <= max) onChange(number);
-      else event.currentTarget.value = value;
+      else event.currentTarget.value = String(value);
     }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} /></label>;
 }
 
-export default function ApparelEditor({ doc, onChange, onVersion, onRestore, onPreview, undo, redo, hasUndo, hasRedo }) {
+export default function ApparelEditor({ doc, onChange, onVersion, onRestore, onPreview, undo, redo, hasUndo, hasRedo }: ApparelEditorProps) {
   const settings = doc.apparel;
   const pieces = useMemo(() => draftGarment(settings), [settings]);
   const [view, setView] = useState('outline');
-  const update = patch => onChange({ ...settings, ...patch });
-  function layerUpdate(id, patch) {
+  const update = (patch: Partial<ApparelSettings>) => onChange({ ...settings, ...patch });
+  function layerUpdate(id: string, patch: Partial<ApparelLayer>) {
     update({ layers: settings.layers.map(layer => layer.id === id ? { ...layer, ...patch } : layer) });
   }
-  function moveLayer(index) {
+  function moveLayer(index: number) {
     const layers = [...settings.layers];
     if (index < 1) return;
     [layers[index - 1], layers[index]] = [layers[index], layers[index - 1]];
     update({ layers });
   }
-  const dimension = (key, label, min, max) => <NumberField key={key} label={label} min={min} max={max} value={settings.measurements[key]}
+  const dimension = (key: keyof Measurements, label: string, min: number, max: number) => <NumberField key={key} label={label} min={min} max={max} value={settings.measurements[key]}
     onChange={number => update({ measurements: { ...settings.measurements, [key]: number } })} />;
-  const field = (key, label, min, max, unit) => <NumberField label={label} min={min} max={max} unit={unit} value={settings[key]}
+  const field = (key: 'stitches' | 'rows' | 'hem' | 'cuff', label: string, min: number, max: number, unit?: string) => <NumberField label={label} min={min} max={max} unit={unit} value={settings[key]}
     onChange={number => update({ [key]: number })} />;
 
   return <div className="apparel-editor">
@@ -109,25 +134,25 @@ export default function ApparelEditor({ doc, onChange, onVersion, onRestore, onP
     <div className="apparel-controls">
       <section><h2>형태와 치수</h2>
         <div className="size-fields">
-          <label>의류 형태<select value={settings.shape} onChange={e => update({ shape: e.target.value })}>
+          <label>의류 형태<select value={settings.shape} onChange={e => update({ shape: e.target.value as GarmentShape })}>
             {Object.entries(garmentShapes).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select></label>
-          <label>목선<select value={settings.neckline} onChange={e => update({ neckline: e.target.value })}>
+          <label>목선<select value={settings.neckline} onChange={e => update({ neckline: e.target.value as Neckline })}>
             {Object.entries(necklines).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select></label>
           <label>기본 사이즈<select value={settings.size} onChange={e => update({ size: e.target.value, measurements: { ...sizePresets[e.target.value] } })}>
             {Object.keys(sizePresets).map(size => <option key={size}>{size}</option>)}
           </select></label>
-          <label>핏<select value={settings.fit} onChange={e => update({ fit: e.target.value })}>
+          <label>핏<select value={settings.fit} onChange={e => update({ fit: e.target.value as Fit })}>
             {Object.entries(fits).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select></label>
           {Object.entries(measurementFields).filter(([key]) => settings.shape !== 'vest' || !['upperArm', 'sleeveLength'].includes(key))
-            .map(([key, [label, min, max]]) => dimension(key, label, min, max))}
+            .map(([key, [label, min, max]]) => dimension(key as keyof Measurements, label, min, max))}
         </div>
       </section>
       <section><h2>여유분과 게이지</h2><div className="size-fields">
         {Object.entries(sizeLabels).filter(([key]) => settings.shape !== 'vest' || key !== 'arm').map(([key, label]) =>
-          <NumberField key={key} label={label} min={-8} max={35} value={settings.ease[key]}
+          <NumberField key={key} label={label} min={-8} max={35} value={settings.ease[key as keyof ApparelSettings['ease']]}
             onChange={number => update({ ease: { ...settings.ease, [key]: number } })} />)}
         {field('stitches', '10cm당 코', 2, 80, '코')}
         {field('rows', '10cm당 단', 2, 90, '단')}

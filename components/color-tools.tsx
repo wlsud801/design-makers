@@ -1,12 +1,27 @@
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { COLOR_LIMIT } from '../lib/patterns';
 import { COLOR_GRID_MAX, COLOR_GRID_MIN, COLOR_TECHNIQUES, colorCoverage, colorTechnique, validColorFrame } from '../lib/color-edit';
 import { IconButton } from './controls';
 import Icon from './icon';
+import type { ColorFrame } from '../lib/color-edit';
+import type { ColorBorder, ColorDoc } from '../lib/types';
+
+interface ColorPaletteProps {
+  doc: ColorDoc;
+  symbol: string;
+  onSymbol: (id: string) => void;
+  onEditColor: (id: string | null) => void;
+}
+interface ColorBorderSettingsProps {
+  frame: ColorFrame;
+  filet: boolean;
+  onApply: (frame: ColorFrame) => void;
+}
 
 const percentage = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 });
 
-export function ColorPalette({ doc, symbol, onSymbol, onEditColor }) {
+export function ColorPalette({ doc, symbol, onSymbol, onEditColor }: ColorPaletteProps) {
   const { counts, total, blank } = colorCoverage(doc);
   const emptyLabel = colorTechnique(doc) === 'filet' ? '빈 모눈' : '미지정';
   return <section className="inspector-section" aria-labelledby="color-palette-heading">
@@ -15,11 +30,11 @@ export function ColorPalette({ doc, symbol, onSymbol, onEditColor }) {
       <IconButton label="실 색상 추가" icon="plus" disabled={doc.palette.length >= COLOR_LIMIT} onClick={() => onEditColor(null)} />
     </div>
     <div className="palette">{doc.palette.map(color => {
-      const count = counts.get(color.id);
+      const count = counts.get(color.id)!;
       const shareId = 'palette-share-' + color.id;
       return <div key={color.id} className={'palette-row' + (symbol === color.id ? ' selected' : '')}>
         <button type="button" className="palette-pick" aria-pressed={symbol === color.id} aria-describedby={shareId} onClick={() => onSymbol(color.id)}>
-          <span className="swatch" style={{ '--swatch': color.hex }} />
+          <span className="swatch" style={{ '--swatch': color.hex } as CSSProperties} />
           <span>{color.name}</span>
           <small className="palette-metrics">
             <span>{count}칸</span>
@@ -35,7 +50,7 @@ export function ColorPalette({ doc, symbol, onSymbol, onEditColor }) {
   </section>;
 }
 
-export function ColorTechniqueSettings({ doc, onTechnique }) {
+export function ColorTechniqueSettings({ doc, onTechnique }: { doc: ColorDoc; onTechnique: (technique: string) => void }) {
   const technique = colorTechnique(doc);
   return <section className="inspector-section" aria-labelledby="color-technique-heading">
     <div className="section-head"><h3 id="color-technique-heading">뜨기 방식</h3></div>
@@ -47,7 +62,7 @@ export function ColorTechniqueSettings({ doc, onTechnique }) {
   </section>;
 }
 
-export function ColorBorderSettings({ frame, filet, onApply }) {
+export function ColorBorderSettings({ frame, filet, onApply }: ColorBorderSettingsProps) {
   const [error, setError] = useState('');
   const { width, height, border } = frame;
   const extra = border.left + border.right + border.top + border.bottom;
@@ -59,7 +74,7 @@ export function ColorBorderSettings({ frame, filet, onApply }) {
       const values = new FormData(event.currentTarget);
       const next = {
         width, height,
-        border: Object.fromEntries(Object.keys(border).map(key => [key, Number(values.get(key))])),
+        border: Object.fromEntries(Object.keys(border).map(key => [key, Number(values.get(key))])) as unknown as ColorBorder,
       };
       if (!validColorFrame(next)) {
         setError('여유를 포함해 가로·세로 각각 ' + COLOR_GRID_MAX + '칸까지 설정할 수 있습니다.');
@@ -73,7 +88,7 @@ export function ColorBorderSettings({ frame, filet, onApply }) {
           left: '왼쪽 ' + columnUnit + ' 수', right: '오른쪽 ' + columnUnit + ' 수',
           top: '위쪽 단 수', bottom: '아래쪽 단 수',
         }).map(([side, label]) => <label key={side}>{label}
-          <input type="number" name={side} min={0} max={COLOR_GRID_MAX - COLOR_GRID_MIN} step={1} required defaultValue={border[side]} />
+          <input type="number" name={side} min={0} max={COLOR_GRID_MAX - COLOR_GRID_MIN} step={1} required defaultValue={border[side as keyof ColorBorder]} />
         </label>)}
       </div>
       {error && <p className="color-border-error" role="alert">{error}</p>}

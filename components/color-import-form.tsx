@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { drawChart } from '../lib/chart';
 import { COLOR_GRID_MAX, COLOR_GRID_MIN, suggestedImageGrid, imageToColorGrid, textToColorGrid } from '../lib/color-import';
 import { COLOR_LIMIT, makeDoc } from '../lib/patterns';
 import Icon from './icon';
+import type { ColorDoc, ColorGrid } from '../lib/types';
 
-function GridPreview({ grid }) {
-  const canvas = useRef(null);
+type ImportSource = 'image' | 'text';
+type GridSize = { width: number | string; height: number | string };
+
+function GridPreview({ grid }: { grid: ColorGrid }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!canvas.current) return;
-    const context = canvas.current.getContext('2d');
+    const context = canvas.current.getContext('2d')!;
     context.clearRect(0, 0, 360, 170);
     drawChart(context, grid, { x: 6, y: 6, width: 348, height: 158 }, { axes: false });
   }, [grid]);
@@ -25,16 +30,16 @@ function GridPreview({ grid }) {
   );
 }
 
-export default function ColorImportForm({ onImport, onCancel }) {
-  const [source, setSource] = useState('image');
-  const [file, setFile] = useState(null);
-  const [image, setImage] = useState(null);
+export default function ColorImportForm({ onImport, onCancel }: { onImport: (doc: ColorDoc) => void; onCancel: () => void }) {
+  const [source, setSource] = useState<ImportSource>('image');
+  const [file, setFile] = useState<File | null>(null);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [fileError, setFileError] = useState('');
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
   const [ink, setInk] = useState('#386858');
   const [maxColors, setMaxColors] = useState(6);
-  const [sizes, setSizes] = useState({ image: { width: 32, height: 32 }, text: { width: 32, height: 24 } });
+  const [sizes, setSizes] = useState<Record<ImportSource, GridSize>>({ image: { width: 32, height: 32 }, text: { width: 32, height: 24 } });
 
   useEffect(() => {
     if (!file) return;
@@ -59,21 +64,21 @@ export default function ColorImportForm({ onImport, onCancel }) {
   const w = Number(width);
   const h = Number(height);
   const validSize = [w, h].every(number => Number.isInteger(number) && number >= COLOR_GRID_MIN && number <= COLOR_GRID_MAX);
-  const result = useMemo(() => {
+  const result = useMemo((): { grid?: ColorGrid; error?: string } => {
     if (!validSize || (source === 'image' ? !image : !text.trim())) return {};
     try {
-      return { grid: source === 'image' ? imageToColorGrid(image, w, h, maxColors) : textToColorGrid(text, w, h, ink) };
+      return { grid: source === 'image' ? imageToColorGrid(image!, w, h, maxColors) : textToColorGrid(text, w, h, ink) };
     } catch (error) {
-      return { error: error.message };
+      return { error: (error as Error).message };
     }
   }, [source, image, text, ink, maxColors, w, h, validSize]);
 
-  const updateSize = (dimension, value) => setSizes(current => ({
+  const updateSize = (dimension: keyof GridSize, value: string) => setSizes(current => ({
     ...current,
     [source]: { ...current[source], [dimension]: value },
   }));
 
-  function chooseFile(next) {
+  function chooseFile(next: File | undefined) {
     setImage(null);
     setFile(null);
     setFileError('');
@@ -89,10 +94,10 @@ export default function ColorImportForm({ onImport, onCancel }) {
     }
   }
 
-  function submit(event) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!result.grid) return;
-    const name = source === 'image' ? file.name.replace(/\.[^.]+$/, '') : text.trim().replace(/\s+/g, ' ');
+    const name = source === 'image' ? file!.name.replace(/\.[^.]+$/, '') : text.trim().replace(/\s+/g, ' ');
     const title = [...name].slice(0, 36).join('');
     onImport({ ...makeDoc('color', title ? title + ' · 배색 도안' : '가져온 배색 도안'), ...result.grid });
   }
@@ -106,7 +111,7 @@ export default function ColorImportForm({ onImport, onCancel }) {
       </div>
       <div hidden={source !== 'image'}>
         <label>이미지 파일
-          <input type="file" accept="image/*" onChange={event => chooseFile(event.currentTarget.files[0])} />
+          <input type="file" accept="image/*" onChange={event => chooseFile(event.currentTarget.files![0])} />
         </label>
       </div>
       {source === 'text' && <label>격자로 만들 글자

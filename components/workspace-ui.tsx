@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { COLOR_LIMIT, CROCHET, CROCHET_CATEGORIES, KNIT, KNIT_CATEGORIES, PAPER_BLOCK_LIMIT, PAPER_TEXT_LIMIT, TYPES, crochetGeometry, isPaper } from '../lib/patterns';
 import { drawChart, symbolInk } from '../lib/chart';
 import { GAUGE_MAX, GAUGE_MIN, colorGauge, finishedSizeCm, validGaugeCount } from '../lib/color-gauge';
@@ -9,8 +10,76 @@ import { IconButton } from './controls';
 import { CrochetTools } from './crochet-tools';
 import { KnitColors } from './knit-tools';
 import { ColorBorderSettings, ColorPalette, ColorTechniqueSettings } from './color-tools';
+import type { CrochetEditing } from './crochet-tools';
+import type { ColorFrame } from '../lib/color-edit';
+import type { PaperPlan } from '../lib/print';
+import type { ChartDoc, ColorDoc, CustomSymbol, Doc, Gauge, PaperDoc } from '../lib/types';
 
-export function Header({ paper, mode, status, onAccount, onManage, onExport, busy, hasDocument }) {
+interface HeaderProps {
+  paper: boolean;
+  mode: (paper: boolean) => void;
+  status: string;
+  onAccount: () => void;
+  onManage: () => void;
+  onExport: (() => void) | null;
+  busy: boolean;
+  hasDocument: boolean;
+}
+interface SidebarProps {
+  docs: Doc[];
+  selected: string | null;
+  onOpen: (id: string) => void;
+  onNew: () => void;
+}
+interface DocumentHeadingProps {
+  doc: Doc;
+  inputRef: RefObject<HTMLInputElement | null>;
+  onTitle: (title: string) => void;
+}
+interface ChartToolsProps {
+  doc: ChartDoc;
+  symbol: string;
+  crochetEditing: CrochetEditing | null;
+  knitTool: string;
+  knitPaint: string | null | undefined;
+  onKnitPaint: (id: string | null) => void;
+  onKnitRow: () => void;
+  onSymbol: (id: string) => void;
+  onEditColor: (id: string | null) => void;
+  onSize: (width: number, height: number) => void;
+  onGauge: (gauge: Gauge | null) => void;
+  onRing: (count: number, radius: number) => void;
+  onImport: () => void;
+  onPaper: () => void;
+  onColorTechnique: (technique: string) => void;
+  onColorFrame: (frame: ColorFrame) => void;
+  onAssistant?: () => void;
+  onPatternFile?: () => void;
+  onPreview: () => void;
+}
+interface PaperPreviewProps {
+  doc: PaperDoc;
+  docs: Doc[];
+  page: number;
+  setPage: (page: number) => void;
+  hasUndo?: boolean;
+  hasRedo?: boolean;
+  undo?: () => void;
+  redo?: () => void;
+}
+interface PaperToolsProps {
+  doc: PaperDoc;
+  docs: Doc[];
+  onAddText: () => void;
+  onAddChart: () => void;
+  onPhoto: (file: File | undefined) => void;
+  onWrite: (id: string, text: string) => void;
+  onMove: (id: string, delta: number) => void;
+  onRemove: (id: string) => void;
+  onTranslate: () => void;
+}
+
+export function Header({ paper, mode, status, onAccount, onManage, onExport, busy, hasDocument }: HeaderProps) {
   return (
     <header className="topbar">
       <button type="button" className="brand" aria-label="뜨개 작업실, 도안 편집기" onClick={() => mode(false)}>
@@ -36,14 +105,14 @@ export function Header({ paper, mode, status, onAccount, onManage, onExport, bus
   );
 }
 
-function Thumbnail({ doc }) {
-  const canvas = useRef(null);
+function Thumbnail({ doc }: { doc: Doc }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!canvas.current) return;
-    const ctx = canvas.current.getContext('2d');
+    const ctx = canvas.current.getContext('2d')!;
     ctx.fillStyle = '#fffef9';
     ctx.fillRect(0, 0, 72, 72);
-    drawChart(ctx, doc, { x: 6, y: 6, width: 60, height: 60 }, { axes: false, mini: true });
+    drawChart(ctx, doc as ChartDoc, { x: 6, y: 6, width: 60, height: 60 }, { axes: false, mini: true });
   }, [doc]);
   return (
     <span className={'thumbnail thumbnail-' + doc.type}>
@@ -52,8 +121,8 @@ function Thumbnail({ doc }) {
   );
 }
 
-export function Sidebar({ docs, selected, onOpen, onNew }) {
-  const renderItems = records => records.map(doc => (
+export function Sidebar({ docs, selected, onOpen, onNew }: SidebarProps) {
+  const renderItems = (records: Doc[]) => records.map(doc => (
     <button type="button" key={doc.id} className={'work-item' + (selected === doc.id ? ' active' : '')}
       aria-current={selected === doc.id ? 'page' : undefined} onClick={() => onOpen(doc.id)}>
       <Thumbnail doc={doc} />
@@ -76,23 +145,23 @@ export function Sidebar({ docs, selected, onOpen, onNew }) {
   );
 }
 
-export function DocumentHeading({ doc, inputRef, onTitle }) {
+export function DocumentHeading({ doc, inputRef, onTitle }: DocumentHeadingProps) {
   const type = TYPES[doc.type];
   return (
     <div className="document-heading">
       <div className="document-kicker"><Icon name={type.icon} size={16} />{type.document}</div>
       <div className="document-title">
         <input id="title-input" ref={inputRef} maxLength={100} aria-label="작업 제목" value={doc.title} placeholder="제목 없음" onChange={event => onTitle(event.target.value)} />
-        <IconButton label="제목 편집" icon="pencil" onClick={() => { inputRef.current.focus(); inputRef.current.select(); }} />
+        <IconButton label="제목 편집" icon="pencil" onClick={() => { inputRef.current!.focus(); inputRef.current!.select(); }} />
       </div>
     </div>
   );
 }
 
-function SymbolSample({ symbol, custom }) {
-  const canvas = useRef(null);
+function SymbolSample({ symbol, custom }: { symbol: string; custom?: CustomSymbol }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const ctx = canvas.current.getContext('2d');
+    const ctx = canvas.current!.getContext('2d')!;
     ctx.clearRect(0, 0, 44, 44);
     symbolInk(ctx, symbol, 22, 22, 39, 0, custom);
   }, [symbol, custom]);
@@ -101,7 +170,7 @@ function SymbolSample({ symbol, custom }) {
 
 const cmFormatter = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 
-function ColorGaugeSettings({ doc, onGauge }) {
+function ColorGaugeSettings({ doc, onGauge }: { doc: ColorDoc; onGauge: (gauge: Gauge | null) => void }) {
   const countLabel = colorTechnique(doc) === 'filet' ? '모눈 칸 수' : '코 수';
   const applied = colorGauge(doc);
   const appliedStitches = applied?.stitches;
@@ -114,7 +183,7 @@ function ColorGaugeSettings({ doc, onGauge }) {
     setRows(value => Number(value) === appliedRows ? value : String(appliedRows ?? ''));
   }, [appliedStitches, appliedRows]);
 
-  function applyIfComplete(stitchValue, rowValue) {
+  function applyIfComplete(stitchValue: string, rowValue: string) {
     const gauge = { stitches: Number(stitchValue), rows: Number(rowValue) };
     if (validGaugeCount(gauge.stitches) && validGaugeCount(gauge.rows)) onGauge(gauge);
   }
@@ -152,10 +221,11 @@ function ColorGaugeSettings({ doc, onGauge }) {
   );
 }
 
-export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame, onAssistant, onPatternFile, onPreview }) {
+export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, onKnitPaint, onKnitRow, onSymbol, onEditColor, onSize, onGauge, onRing, onImport, onPaper, onColorTechnique, onColorFrame, onAssistant, onPatternFile, onPreview }: ChartToolsProps) {
   const [symbolSearch, setSymbolSearch] = useState('');
   const [openCategory, setOpenCategory] = useState('기본');
-  const frame = doc.type === 'color' ? colorFrame(doc) : null;
+  const colorDoc = doc.type === 'color' ? doc : null;
+  const frame = colorDoc ? colorFrame(colorDoc) : null;
   const filet = doc.type === 'color' && colorTechnique(doc) === 'filet';
   const frameKey = frame && [frame.width, frame.height, ...Object.values(frame.border)].join(':');
   const geometry = doc.type === 'crochet' ? crochetGeometry(doc) : null;
@@ -165,7 +235,7 @@ export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, o
   return (
     <aside className="inspector" aria-label="편집 설정">
       <div className="inspector-top"><h2>편집 설정</h2></div>
-      {frame ? <ColorPalette doc={doc} symbol={symbol} onSymbol={onSymbol} onEditColor={onEditColor} />
+      {colorDoc ? <ColorPalette doc={colorDoc} symbol={symbol} onSymbol={onSymbol} onEditColor={onEditColor} />
         : <section className="inspector-section">
           <div className="section-head"><h3>뜨개 기호</h3><span className="symbol-count">{Object.keys(doc.type === 'knit' ? KNIT : CROCHET).length}개</span></div>
           <label className="symbol-search"><input type="search" aria-label="기호 검색" value={symbolSearch} placeholder="기호 이름 검색" onChange={event => setSymbolSearch(event.target.value)} /></label>
@@ -188,8 +258,8 @@ export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, o
             {symbolSearch && !symbolMatchCount && <p className="symbol-empty">일치하는 기호가 없습니다.</p>}
           </div>
         </section>}
-      {frame && <ColorTechniqueSettings doc={doc} onTechnique={onColorTechnique} />}
-      {crochetEditing && <>
+      {colorDoc && <ColorTechniqueSettings doc={colorDoc} onTechnique={onColorTechnique} />}
+      {crochetEditing && doc.type === 'crochet' && <>
         <section className="inspector-section">
           <div className="section-head"><h3>내 기호</h3>
             <IconButton label="사용자 기호 만들기" icon="plus" onClick={crochetEditing.newSymbol} />
@@ -244,9 +314,9 @@ export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, o
       </section>
       {doc.type === 'knit' && <KnitColors doc={doc} tool={knitTool} paint={knitPaint}
         onPaint={onKnitPaint} onEdit={onEditColor} canAdd={doc.palette.length < COLOR_LIMIT} />}
-      {frame && <>
+      {colorDoc && frame && <>
         <ColorBorderSettings key={frameKey} frame={frame} filet={filet} onApply={onColorFrame} />
-        <ColorGaugeSettings key={colorGaugeField(doc)} doc={doc} onGauge={onGauge} />
+        <ColorGaugeSettings key={colorGaugeField(colorDoc)} doc={colorDoc} onGauge={onGauge} />
       </>}
       <div className="inspector-end">
         <button type="button" className="soft-button full" onClick={onPreview}>
@@ -281,9 +351,9 @@ export function ChartTools({ doc, symbol, crochetEditing, knitTool, knitPaint, o
   );
 }
 
-export function PaperPreview({ doc, docs, page, setPage, hasUndo, hasRedo, undo, redo }) {
-  const [pages, setPages] = useState([]);
-  const viewport = useRef(null);
+export function PaperPreview({ doc, docs, page, setPage, hasUndo, hasRedo, undo, redo }: PaperPreviewProps) {
+  const [pages, setPages] = useState<PaperPlan>([]);
+  const viewport = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
@@ -297,7 +367,7 @@ export function PaperPreview({ doc, docs, page, setPage, hasUndo, hasRedo, undo,
     if (!pages.length) return;
     const canvas = renderPaperPage(doc, pages, index);
     canvas.setAttribute('aria-label', '페이퍼 ' + (index + 1) + '페이지');
-    viewport.current.replaceChildren(canvas);
+    viewport.current!.replaceChildren(canvas);
   }, [doc, pages, index]);
 
   return (
@@ -320,8 +390,8 @@ export function PaperPreview({ doc, docs, page, setPage, hasUndo, hasRedo, undo,
   );
 }
 
-export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite, onMove, onRemove, onTranslate }) {
-  const file = useRef(null);
+export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite, onMove, onRemove, onTranslate }: PaperToolsProps) {
+  const file = useRef<HTMLInputElement>(null);
   const labels = { text: '텍스트', chart: '도안', image: '사진' };
   const full = doc.blocks.length >= PAPER_BLOCK_LIMIT;
   return (
@@ -330,9 +400,9 @@ export function PaperTools({ doc, docs, onAddText, onAddChart, onPhoto, onWrite,
       <div className="paper-add">
         <button type="button" className="soft-button" disabled={full} onClick={onAddText}><Icon name="plus" size={16} />텍스트</button>
         <button type="button" className="soft-button" disabled={full} onClick={onAddChart}><Icon name="grid" size={15} />도안</button>
-        <button type="button" className="soft-button" disabled={full} onClick={() => file.current.click()}><Icon name="image" size={15} />사진</button>
+        <button type="button" className="soft-button" disabled={full} onClick={() => file.current!.click()}><Icon name="image" size={15} />사진</button>
         <input type="file" id="photo-input" accept="image/*" ref={file} hidden onChange={event => {
-          const image = event.target.files[0];
+          const image = event.target.files![0];
           event.target.value = '';
           onPhoto(image);
         }} />

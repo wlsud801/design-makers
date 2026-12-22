@@ -1,4 +1,6 @@
-const glyphs = {
+import type { ReactNode } from 'react';
+
+const glyphs: Record<string, ReactNode> = {
   logo: <><path d="M5 5c4 0 4 5 7 5s3-5 7-5M5 12c4 0 4 5 7 5s3-5 7-5M7 3v15m10-15v15"/></>,
   grid: <><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9 4v16m6-16v16M4 9h16M4 15h16"/></>,
   knit: <><path d="m4 4 16 16M20 4 4 20M4 4l-1 3m17-3 1 3"/><path d="M7 17c-2-3-1-6 3-6 5 0 7 5 4 8"/></>,
@@ -33,7 +35,7 @@ const glyphs = {
   folder: <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9H3z"/></>,
   external: <><path d="M13 5h6v6m0-6-8 8m6 0v6H5V7h6"/></>,
 };
-export default function Icon({ name, size = 19 }) {
+export default function Icon({ name, size = 19 }: { name: string; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{glyphs[name]}</svg>;
 }
